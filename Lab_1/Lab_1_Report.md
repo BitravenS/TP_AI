@@ -7,7 +7,7 @@ Deliverable notebook: [`Lab_1.ipynb`](Lab_1.ipynb) (fully executed). Deeper expl
 Apply the supervised-learning workflow (inspect → prepare → split → train → evaluate → compare) with Pandas, NumPy, SciPy, Matplotlib and scikit-learn 1.9.
 Setup: `random_state = 42`, 80/20 stratified split (120 train / 30 test, 40/10 per species), `Id` never used as a feature.
 
-> **Data note.** No `iris.csv` came with the handout, so `make_iris_csv.py` generates it from the copy bundled with scikit-learn, in the expected layout (`Id, SepalLengthCm, …, Species`). This copy has two measurements that differ slightly from the original UCI file; this has no practical effect on conclusions.
+> **Data note.** The supplied dataset is the gist <https://gist.github.com/netj/8836201> (saved unchanged as `iris_gist_source.csv`). `make_iris_csv.py` only renames its columns/labels to the layout the handout expects (`Id, SepalLengthCm, …, Species`, `Iris-setosa`, …) and adds the `Id` counter; the 150 measurements are untouched.
 
 ## 2. Part 1 — Data exploration (Ex. 1–3)
 | Item | Result |
@@ -75,4 +75,4 @@ Best accuracy **1.0000** for k ∈ {3, 4, 5, 9, 10} (tie; smallest, k = 3, retai
 - With 30 test samples a single prediction is 3.3 points: single-split rankings must not be over-interpreted. Selecting k on the test set (Ex. 6) is mildly optimistic; cross-validation is the cleaner protocol.
 
 ## 7. Files
-`Lab_1.ipynb` · `iris.csv` · `make_iris_csv.py` · `build_notebook.py` + `interp.json` (regenerate the notebook) · `figures/` · this report · `Lab_1_Concepts_and_Solutions.md`.
+`Lab_1.ipynb` · `iris.csv` · `iris_gist_source.csv` · `make_iris_csv.py` · `build_notebook.py` + `interp.json` (regenerate the notebook) · `figures/` · this report · `Lab_1_Concepts_and_Solutions.md`.

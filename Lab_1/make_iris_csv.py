@@ -1,15 +1,18 @@
-"""Build iris.csv in the Kaggle/UCI layout expected by the lab (Id + 4 features + Species).
+"""Build iris.csv in the layout required by the lab handout from the supplied dataset.
 
-The lab handout requires iris.csv but no copy is shipped with it, so it is
-generated from the copy of the dataset bundled with scikit-learn.
+Source: https://gist.github.com/netj/8836201 (saved as iris_gist_source.csv).
+The gist uses `sepal.length, ..., variety` with labels Setosa/Versicolor/Virginica and no
+identifier; the handout expects Id, SepalLengthCm, SepalWidthCm, PetalLengthCm,
+PetalWidthCm, Species with labels Iris-setosa/... so the file is renamed accordingly.
+Values are not modified.
 """
 import pandas as pd
-from sklearn.datasets import load_iris
 
-raw = load_iris(as_frame=True)
-df = raw.data.copy()
-df.columns = ["SepalLengthCm", "SepalWidthCm", "PetalLengthCm", "PetalWidthCm"]
-df["Species"] = raw.target.map({0: "Iris-setosa", 1: "Iris-versicolor", 2: "Iris-virginica"})
+src = pd.read_csv("iris_gist_source.csv")
+df = src.rename(columns={
+    "sepal.length": "SepalLengthCm", "sepal.width": "SepalWidthCm",
+    "petal.length": "PetalLengthCm", "petal.width": "PetalWidthCm", "variety": "Species"})
+df["Species"] = "Iris-" + df["Species"].str.lower()
 df.insert(0, "Id", range(1, len(df) + 1))
 df.to_csv("iris.csv", index=False)
-print(df.shape)
+print(df.shape, df.Species.value_counts().to_dict())
