@@ -1,0 +1,209 @@
+SCENARIO dynamic_icu_restored: ICU1 is out of service when the first plan is made (P1 is downgraded to an ER bed); ICU1 returns to service before P1 is transferred and the agent upgrades the allocation.
+
+Initial environment:
+  Patients:
+    P1: age 72, HR 132, SBP 84 (Low), SpO2 87, T 39, RR 16, ChestPain/ShortnessOfBreath | waiting | staff -
+    P2: age 45, HR 104, SBP 115 (Normal), SpO2 94, T 38.8, RR 21, Fever | waiting | staff -
+    P3: age 30, HR 82, SBP 120 (Normal), SpO2 98, T 37.1, RR 15, AbdominalPain | waiting | staff -
+  Resources:
+    D1     doctor/Cardiology available
+    D2     doctor/General    available
+    N1     nurse/Nurse      available
+    N2     nurse/Nurse      available
+    N3     nurse/Nurse      available
+    ICU1   bed/ICU        OUT OF SERVICE
+    ER1    bed/ER         available
+    ER2    bed/ER         available
+    EX1    bed/EXAM       available
+    MON1   equipment/Monitor    available
+
+=== DELIBERATION — initial situation ===
+
+[1] Learning evidence (Block 3)
+  P1: ML  -> High (p=0.66)   [current structured state]
+  P1: DL  -> Critical (p=0.95)   [GRU over the last 5 readings]
+  P2: ML  -> Medium (p=0.79)   [current structured state]
+  P2: DL  -> not run (only 1 readings, 5 needed)
+  P3: ML  -> Low (p=1.00)   [current structured state]
+  P3: DL  -> not run (only 1 readings, 5 needed)
+
+[2] Knowledge Base update and logical reasoning (Block 2)
+  KB: 73 base facts (env + ML/DL), 31 rules, 29 derived facts
+  new fact from ML: ML_Risk(P1,High,0.66)
+  new fact from DL: DL_Risk(P1,Critical,0.95)
+  new fact from ML: ML_Risk(P2,Medium,0.79)
+  new fact from ML: ML_Risk(P3,Low,1)
+  HighRisk(P1)   [R1_chestpain_lowbp]
+    HasSymptom(P1,ChestPain)   [given by env]
+    LowBloodPressure(P1)   [given by env]
+  MLHighRisk(P1)   [R7_ml_high]
+    ML_Risk(P1,High,0.66)   [given by ML]
+    GE(0.66,0.6)   [arithmetic check]
+  CriticalRisk(P1)   [R5_dl_critical]
+    DL_Risk(P1,Critical,0.95)   [given by DL]
+    GE(0.95,0.8)   [arithmetic check]
+  RequiresUrgentEvaluation(P1)   [R4_high_urgent]
+    HighRisk(P1)   [R1_chestpain_lowbp]
+      HasSymptom(P1,ChestPain)   [given by env]
+      LowBloodPressure(P1)   [given by env]
+  RequiresICU(P1)   [R14_critical_icu]
+    CriticalRisk(P1)   [R5_dl_critical]
+      DL_Risk(P1,Critical,0.95)   [given by DL]
+      GE(0.95,0.8)   [arithmetic check]
+  derived: RequiresEmergencyBed(P1)
+  derived: RequiresEmergencyBed(P2)
+  derived: RequiresExamRoom(P3)
+  derived: RequiresDoctor(P1)
+  derived: RequiresDoctor(P2)
+  derived: RequiresNurse(P1)
+  derived: RequiresNurse(P3)
+  derived: RequiresSpecialist(P1,Cardiology)
+  derived: RequiresSpecialist(P2,General)
+  derived: RequiresSpecialist(P3,General)
+[3] Requirements passed to Search
+  P1: priority Critical (severity 0.98), bed class ICU, doctor yes, qualified=['D1'], nurse yes
+  P2: priority Medium (severity 0.30), bed class ER, doctor yes, qualified=['D1', 'D2'], nurse no
+  P3: priority Low (severity 0.00), bed class EXAM, doctor no, nurse yes
+  free resources: ICU beds 0, ER beds 2, exam rooms 1, doctors 2, nurses 3
+
+[4] Resource-allocation search (Block 4)
+  strategy     cost  expanded  generated  time(ms)
+  ucs        162.38         3          7      0.03
+  astar      162.38         3          7      0.02
+  fcfs       162.38         3          3      0.02
+  Selected allocation (A*):
+    P1: bed ER1 (ER), doctor D1, nurse N1   [downgrade]
+    P2: bed ER2 (ER), doctor D2, nurse -   [exact]
+    P3: bed EX1 (EXAM), doctor -, nurse N2   [exact]
+
+[5] Planning (Block 5)
+  planner expanded 13 states; plan found: True; validation: all preconditions hold at execution time; goal reached
+   1. AssignDoctor(P1,D1)
+   2. AssignNurse(P1,N1)
+   3. ReserveERBed(P1,ER1)
+   4. UrgentEvaluation(P1,D1)
+   5. TransferPatient(P1,ER1)
+   6. AssignDoctor(P2,D2)
+   7. ReserveERBed(P2,ER2)
+   8. RoutineEvaluation(P2,D2)
+   9. TransferPatient(P2,ER2)
+  10. AssignNurse(P3,N2)
+  11. ReserveExamRoom(P3,EX1)
+  12. NurseTriage(P3,N2)
+  13. TransferPatient(P3,EX1)
+  Causal structure:
+   1. AssignDoctor(P1,D1)  <- needs only the initial state
+   2. AssignNurse(P1,N1)  <- needs only the initial state
+   3. ReserveERBed(P1,ER1)  <- needs only the initial state
+   4. UrgentEvaluation(P1,D1)  <- needs step 1
+   5. TransferPatient(P1,ER1)  <- needs step 3, step 4
+   6. AssignDoctor(P2,D2)  <- needs only the initial state
+   7. ReserveERBed(P2,ER2)  <- needs only the initial state
+   8. RoutineEvaluation(P2,D2)  <- needs step 6
+   9. TransferPatient(P2,ER2)  <- needs step 7, step 8
+  10. AssignNurse(P3,N2)  <- needs only the initial state
+  11. ReserveExamRoom(P3,EX1)  <- needs only the initial state
+  12. NurseTriage(P3,N2)  <- needs step 10
+  13. TransferPatient(P3,EX1)  <- needs step 11, step 12
+  executed #1: AssignDoctor(P1,D1)
+  executed #2: AssignNurse(P1,N1)
+  executed #3: ReserveERBed(P1,ER1)
+  executed #4: UrgentEvaluation(P1,D1)
+
+=== ENVIRONMENT EVENT: ICU1 is repaired and back in service ===
+  resource ICU1 back in service
+
+=== CHANGE DETECTION ===
+  environment version 0 -> 1: the world changed after the decision was made
+  remaining plan still executable on the new state, but the decision must be re-examined (new facts/patients)
+
+=== DELIBERATION — re-planning after environment change ===
+Rollback: reservations of not-yet-transferred patients ['P1'] are cancelled (their resources return to the pool).
+
+[1] Learning evidence (Block 3)
+
+[2] Knowledge Base update and logical reasoning (Block 2)
+  KB: 75 base facts (env + ML/DL), 31 rules, 29 derived facts
+  (15 earlier conclusions are unchanged and not repeated)
+[3] Requirements passed to Search
+  P1: priority Critical (severity 0.98), bed class ICU, doctor yes, qualified=['D1'], nurse yes
+  P2: priority Medium (severity 0.30), bed class ER, doctor yes, qualified=['D1', 'D2'], nurse no
+  P3: priority Low (severity 0.00), bed class EXAM, doctor no, nurse yes
+  free resources: ICU beds 1, ER beds 2, exam rooms 1, doctors 2, nurses 3
+
+[4] Resource-allocation search (Block 4)
+  strategy     cost  expanded  generated  time(ms)
+  ucs         19.47         3         10      0.02
+  astar       19.47         3         10      0.03
+  fcfs        19.47         3          3      0.01
+  Selected allocation (A*):
+    P1: bed ICU1 (ICU), doctor D1, nurse N1   [exact]
+    P2: bed ER1 (ER), doctor D2, nurse -   [exact]
+    P3: bed EX1 (EXAM), doctor -, nurse N2   [exact]
+
+[5] Planning (Block 5)
+  planner expanded 54 states; plan found: True; validation: all preconditions hold at execution time; goal reached
+   1. AssignDoctor(P1,D1)
+   2. AssignNurse(P1,N1)
+   3. ReserveICUBed(P1,ICU1)
+   4. TransferPatient(P1,ICU1)
+   5. StartMonitoring(P1,ICU1)
+   6. Reevaluate(P1,D1)
+   7. AssignDoctor(P2,D2)
+   8. ReserveERBed(P2,ER1)
+   9. RoutineEvaluation(P2,D2)
+  10. TransferPatient(P2,ER1)
+  11. AssignNurse(P3,N2)
+  12. ReserveExamRoom(P3,EX1)
+  13. NurseTriage(P3,N2)
+  14. TransferPatient(P3,EX1)
+  Causal structure:
+   1. AssignDoctor(P1,D1)  <- needs only the initial state
+   2. AssignNurse(P1,N1)  <- needs only the initial state
+   3. ReserveICUBed(P1,ICU1)  <- needs only the initial state
+   4. TransferPatient(P1,ICU1)  <- needs step 3
+   5. StartMonitoring(P1,ICU1)  <- needs step 4
+   6. Reevaluate(P1,D1)  <- needs step 1, step 5
+   7. AssignDoctor(P2,D2)  <- needs only the initial state
+   8. ReserveERBed(P2,ER1)  <- needs only the initial state
+   9. RoutineEvaluation(P2,D2)  <- needs step 7
+  10. TransferPatient(P2,ER1)  <- needs step 8, step 9
+  11. AssignNurse(P3,N2)  <- needs only the initial state
+  12. ReserveExamRoom(P3,EX1)  <- needs only the initial state
+  13. NurseTriage(P3,N2)  <- needs step 11
+  14. TransferPatient(P3,EX1)  <- needs step 12, step 13
+
+  Comparison with the previous decision: CHANGED
+    P1: downgrade: bed ER1, doctor D1, nurse N1   ->   exact: bed ICU1, doctor D1, nurse N1
+    P2: exact: bed ER2, doctor D2, nurse -   ->   exact: bed ER1, doctor D2, nurse -
+  executed #5: AssignDoctor(P1,D1)
+  executed #6: AssignNurse(P1,N1)
+  executed #7: ReserveICUBed(P1,ICU1)
+  executed #8: TransferPatient(P1,ICU1)
+  executed #9: StartMonitoring(P1,ICU1)
+  executed #10: Reevaluate(P1,D1)
+  executed #11: AssignDoctor(P2,D2)
+  executed #12: ReserveERBed(P2,ER1)
+  executed #13: RoutineEvaluation(P2,D2)
+  executed #14: TransferPatient(P2,ER1)
+  executed #15: AssignNurse(P3,N2)
+  executed #16: ReserveExamRoom(P3,EX1)
+  executed #17: NurseTriage(P3,N2)
+  executed #18: TransferPatient(P3,EX1)
+
+=== FINAL STATE ===
+  Patients:
+    P1: age 72, HR 132, SBP 84 (Low), SpO2 87, T 39, RR 16, ChestPain/ShortnessOfBreath | in ICU1 | staff D1,N1
+    P2: age 45, HR 104, SBP 115 (Normal), SpO2 94, T 38.8, RR 21, Fever | in ER1 | staff D2
+    P3: age 30, HR 82, SBP 120 (Normal), SpO2 98, T 37.1, RR 15, AbdominalPain | in EX1 | staff N2
+  Resources:
+    D1     doctor/Cardiology held by P1
+    D2     doctor/General    held by P2
+    N1     nurse/Nurse      held by P1
+    N2     nurse/Nurse      held by P3
+    N3     nurse/Nurse      available
+    ICU1   bed/ICU        held by P1
+    ER1    bed/ER         held by P2
+    ER2    bed/ER         available
+    EX1    bed/EXAM       held by P3
+    MON1   equipment/Monitor    available

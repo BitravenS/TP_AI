@@ -1,0 +1,33 @@
+BLOCK 2 SHOWCASE — unification, deduction and resolution
+
+1. Unification
+   unify(RequiresSpecialist(x,Cardiology), RequiresSpecialist(P1,Cardiology)) = {x: 'P1'}
+   unify(R(x,x), R(A,B)) = None
+   unify(HasSymptom(x,s), HasSymptom(P1,ChestPain)) = {x: 'P1', s: 'ChestPain'}
+   unify(Age(P1,a), Age(P2,72)) = None
+
+2. Deduction (forward chaining) on the handout's example: ChestPain(P1), LowBloodPressure(P1)
+   HighRisk(P1)   [R1]
+     HasSymptom(P1,ChestPain)   [given by env]
+     LowBloodPressure(P1)   [given by env]
+   RequiresUrgentEvaluation(P1)   [R2]
+     HighRisk(P1)   [R1]
+       HasSymptom(P1,ChestPain)   [given by env]
+       LowBloodPressure(P1)   [given by env]
+
+   Query RequiresICU(P1)? before any learning evidence -> NO (not entailed)
+
+3. Integration: the Deep Learning model inserts DL_Risk(P1,Critical,0.91)
+   Query RequiresICU(P1)?
+   Resolution refutation: ENTAILED (3 clauses generated)
+     (1) DL_Risk(P1,Critical,0.91)   [fact:DL]
+     (2) CriticalRisk(v0) ∨ ¬DL_Risk(v0,Critical,v1) ∨ ¬GE(v1,0.8)   [rule R3]
+     (3) ¬CriticalRisk(v0) ∨ RequiresICU(v0)   [rule R4]
+     (4) ¬RequiresICU(P1)   [negated query]
+     (5) ¬CriticalRisk(P1)   [resolvent {v0/P1}]  from (4),(3)
+     (6) ¬DL_Risk(P1,Critical,v0) ∨ ¬GE(v0,0.8)   [resolvent {v0/P1}]  from (5),(2)
+     (7) □ (empty clause)   [resolvent {v0/0.91}]  from (6),(1)
+
+4. Low-confidence evidence DL_Risk(P1,Critical,0.55) does NOT pass the GE(p,0.8) test
+   Resolution refutation: NOT ENTAILED (2 clauses generated)
+     saturation reached without deriving the empty clause: the query does not follow from the KB

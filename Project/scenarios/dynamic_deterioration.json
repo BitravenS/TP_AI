@@ -1,0 +1,153 @@
+{
+ "name": "dynamic_deterioration",
+ "description": "P2's measurements deteriorate while P1 only holds a reservation of the ICU bed; ML and DL re-predict and P2's requirements change from ER bed to ICU.",
+ "resources": {
+  "doctors": [
+   {
+    "id": "D1",
+    "specialty": "Cardiology"
+   },
+   {
+    "id": "D2",
+    "specialty": "General"
+   }
+  ],
+  "nurses": [
+   {
+    "id": "N1"
+   },
+   {
+    "id": "N2"
+   },
+   {
+    "id": "N3"
+   }
+  ],
+  "beds": [
+   {
+    "id": "ICU1",
+    "type": "ICU"
+   },
+   {
+    "id": "ER1",
+    "type": "ER"
+   },
+   {
+    "id": "ER2",
+    "type": "ER"
+   },
+   {
+    "id": "EX1",
+    "type": "EXAM"
+   }
+  ],
+  "equipment": [
+   {
+    "id": "MON1",
+    "type": "Monitor",
+    "location": "ICU1"
+   }
+  ]
+ },
+ "patients": [
+  {
+   "id": "P1",
+   "age": 72,
+   "hr": 132,
+   "sbp": 84,
+   "spo2": 87,
+   "temp": 39.0,
+   "symptoms": [
+    "ChestPain",
+    "ShortnessOfBreath"
+   ],
+   "history": [
+    {
+     "hr": 105,
+     "sbp": 110,
+     "spo2": 95
+    },
+    {
+     "hr": 112,
+     "sbp": 105,
+     "spo2": 93
+    },
+    {
+     "hr": 118,
+     "sbp": 98,
+     "spo2": 91
+    },
+    {
+     "hr": 125,
+     "sbp": 90,
+     "spo2": 89
+    }
+   ]
+  },
+  {
+   "id": "P2",
+   "age": 45,
+   "hr": 104,
+   "sbp": 115,
+   "spo2": 94,
+   "temp": 38.8,
+   "rr": 21,
+   "symptoms": [
+    "Fever"
+   ],
+   "history": [
+    {
+     "hr": 96,
+     "sbp": 118,
+     "spo2": 96,
+     "rr": 18
+    },
+    {
+     "hr": 98,
+     "sbp": 117,
+     "spo2": 96,
+     "rr": 19
+    },
+    {
+     "hr": 99,
+     "sbp": 116,
+     "spo2": 95,
+     "rr": 19
+    },
+    {
+     "hr": 101,
+     "sbp": 116,
+     "spo2": 95,
+     "rr": 20
+    }
+   ]
+  },
+  {
+   "id": "P3",
+   "age": 30,
+   "hr": 82,
+   "sbp": 120,
+   "spo2": 98,
+   "temp": 37.1,
+   "rr": 15,
+   "symptoms": [
+    "AbdominalPain"
+   ]
+  }
+ ],
+ "events": [
+  {
+   "before": "TransferPatient(P1,*)",
+   "description": "new readings of P2: tachycardia, hypotension, hypoxia",
+   "vitals": {
+    "P2": {
+     "hr": 138,
+     "sbp": 84,
+     "spo2": 86,
+     "rr": 27,
+     "temp": 39.2
+    }
+   }
+  }
+ ]
+}

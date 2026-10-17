@@ -1,0 +1,181 @@
+SCENARIO end_to_end: Complete scenario of the handout: P1 (chest pain, hypoxia, deteriorating vitals), P2 (fever), P3 (abdominal pain); 2 doctors, 2 ER beds, 1 ICU bed.
+
+Initial environment:
+  Patients:
+    P1: age 72, HR 132, SBP 84 (Low), SpO2 87, T 39, RR 16, ChestPain/ShortnessOfBreath | waiting | staff -
+    P2: age 45, HR 104, SBP 115 (Normal), SpO2 94, T 38.8, RR 21, Fever | waiting | staff -
+    P3: age 30, HR 82, SBP 120 (Normal), SpO2 98, T 37.1, RR 15, AbdominalPain | waiting | staff -
+  Resources:
+    D1     doctor/Cardiology available
+    D2     doctor/General    available
+    N1     nurse/Nurse      available
+    N2     nurse/Nurse      available
+    N3     nurse/Nurse      available
+    ICU1   bed/ICU        available
+    ER1    bed/ER         available
+    ER2    bed/ER         available
+    EX1    bed/EXAM       available
+    MON1   equipment/Monitor    available
+
+=== DELIBERATION — initial situation ===
+
+[1] Learning evidence (Block 3)
+  P1: ML  -> High (p=0.66)   [current structured state]
+  P1: DL  -> Critical (p=0.95)   [GRU over the last 5 readings]
+  P2: ML  -> Medium (p=0.79)   [current structured state]
+  P2: DL  -> not run (only 1 readings, 5 needed)
+  P3: ML  -> Low (p=1.00)   [current structured state]
+  P3: DL  -> not run (only 1 readings, 5 needed)
+
+[2] Knowledge Base update and logical reasoning (Block 2)
+  KB: 73 base facts (env + ML/DL), 31 rules, 29 derived facts
+  new fact from ML: ML_Risk(P1,High,0.66)
+  new fact from DL: DL_Risk(P1,Critical,0.95)
+  new fact from ML: ML_Risk(P2,Medium,0.79)
+  new fact from ML: ML_Risk(P3,Low,1)
+  HighRisk(P1)   [R1_chestpain_lowbp]
+    HasSymptom(P1,ChestPain)   [given by env]
+    LowBloodPressure(P1)   [given by env]
+  MLHighRisk(P1)   [R7_ml_high]
+    ML_Risk(P1,High,0.66)   [given by ML]
+    GE(0.66,0.6)   [arithmetic check]
+  CriticalRisk(P1)   [R5_dl_critical]
+    DL_Risk(P1,Critical,0.95)   [given by DL]
+    GE(0.95,0.8)   [arithmetic check]
+  RequiresUrgentEvaluation(P1)   [R4_high_urgent]
+    HighRisk(P1)   [R1_chestpain_lowbp]
+      HasSymptom(P1,ChestPain)   [given by env]
+      LowBloodPressure(P1)   [given by env]
+  RequiresICU(P1)   [R14_critical_icu]
+    CriticalRisk(P1)   [R5_dl_critical]
+      DL_Risk(P1,Critical,0.95)   [given by DL]
+      GE(0.95,0.8)   [arithmetic check]
+  derived: RequiresEmergencyBed(P1)
+  derived: RequiresEmergencyBed(P2)
+  derived: RequiresExamRoom(P3)
+  derived: RequiresDoctor(P1)
+  derived: RequiresDoctor(P2)
+  derived: RequiresNurse(P1)
+  derived: RequiresNurse(P3)
+  derived: RequiresSpecialist(P1,Cardiology)
+  derived: RequiresSpecialist(P2,General)
+  derived: RequiresSpecialist(P3,General)
+[3] Requirements passed to Search
+  P1: priority Critical (severity 0.98), bed class ICU, doctor yes, qualified=['D1'], nurse yes
+  P2: priority Medium (severity 0.30), bed class ER, doctor yes, qualified=['D1', 'D2'], nurse no
+  P3: priority Low (severity 0.00), bed class EXAM, doctor no, nurse yes
+  free resources: ICU beds 1, ER beds 2, exam rooms 1, doctors 2, nurses 3
+
+[4] Resource-allocation search (Block 4)
+  strategy     cost  expanded  generated  time(ms)
+  ucs         19.47         3         10      0.06
+  astar       19.47         3         10      0.03
+  fcfs        19.47         3          3      0.04
+  Selected allocation (A*):
+    P1: bed ICU1 (ICU), doctor D1, nurse N1   [exact]
+    P2: bed ER1 (ER), doctor D2, nurse -   [exact]
+    P3: bed EX1 (EXAM), doctor -, nurse N2   [exact]
+
+[5] Planning (Block 5)
+  planner expanded 15 states; plan found: True; validation: all preconditions hold at execution time; goal reached
+   1. AssignDoctor(P1,D1)
+   2. AssignNurse(P1,N1)
+   3. ReserveICUBed(P1,ICU1)
+   4. UrgentEvaluation(P1,D1)
+   5. TransferPatient(P1,ICU1)
+   6. StartMonitoring(P1,ICU1)
+   7. Reevaluate(P1,D1)
+   8. AssignDoctor(P2,D2)
+   9. ReserveERBed(P2,ER1)
+  10. RoutineEvaluation(P2,D2)
+  11. TransferPatient(P2,ER1)
+  12. AssignNurse(P3,N2)
+  13. ReserveExamRoom(P3,EX1)
+  14. NurseTriage(P3,N2)
+  15. TransferPatient(P3,EX1)
+  Causal structure:
+   1. AssignDoctor(P1,D1)  <- needs only the initial state
+   2. AssignNurse(P1,N1)  <- needs only the initial state
+   3. ReserveICUBed(P1,ICU1)  <- needs only the initial state
+   4. UrgentEvaluation(P1,D1)  <- needs step 1
+   5. TransferPatient(P1,ICU1)  <- needs step 3, step 4
+   6. StartMonitoring(P1,ICU1)  <- needs step 5
+   7. Reevaluate(P1,D1)  <- needs step 1, step 6
+   8. AssignDoctor(P2,D2)  <- needs only the initial state
+   9. ReserveERBed(P2,ER1)  <- needs only the initial state
+  10. RoutineEvaluation(P2,D2)  <- needs step 8
+  11. TransferPatient(P2,ER1)  <- needs step 10, step 9
+  12. AssignNurse(P3,N2)  <- needs only the initial state
+  13. ReserveExamRoom(P3,EX1)  <- needs only the initial state
+  14. NurseTriage(P3,N2)  <- needs step 12
+  15. TransferPatient(P3,EX1)  <- needs step 13, step 14
+  executed #1: AssignDoctor(P1,D1)
+  executed #2: AssignNurse(P1,N1)
+  executed #3: ReserveICUBed(P1,ICU1)
+  executed #4: UrgentEvaluation(P1,D1)
+  executed #5: TransferPatient(P1,ICU1)
+  executed #6: StartMonitoring(P1,ICU1)
+  executed #7: Reevaluate(P1,D1)
+  executed #8: AssignDoctor(P2,D2)
+  executed #9: ReserveERBed(P2,ER1)
+  executed #10: RoutineEvaluation(P2,D2)
+  executed #11: TransferPatient(P2,ER1)
+  executed #12: AssignNurse(P3,N2)
+  executed #13: ReserveExamRoom(P3,EX1)
+  executed #14: NurseTriage(P3,N2)
+  executed #15: TransferPatient(P3,EX1)
+
+=== FINAL STATE ===
+  Patients:
+    P1: age 72, HR 132, SBP 84 (Low), SpO2 87, T 39, RR 16, ChestPain/ShortnessOfBreath | in ICU1 | staff D1,N1
+    P2: age 45, HR 104, SBP 115 (Normal), SpO2 94, T 38.8, RR 21, Fever | in ER1 | staff D2
+    P3: age 30, HR 82, SBP 120 (Normal), SpO2 98, T 37.1, RR 15, AbdominalPain | in EX1 | staff N2
+  Resources:
+    D1     doctor/Cardiology held by P1
+    D2     doctor/General    held by P2
+    N1     nurse/Nurse      held by P1
+    N2     nurse/Nurse      held by P3
+    N3     nurse/Nurse      available
+    ICU1   bed/ICU        held by P1
+    ER1    bed/ER         held by P2
+    ER2    bed/ER         available
+    EX1    bed/EXAM       held by P3
+    MON1   equipment/Monitor    available
+
+=== QUERIES (resolution refutation + backward chaining) ===
+
+? RequiresICU(P1)
+Resolution refutation: ENTAILED (5 clauses generated)
+  (1) DL_Risk(P1,Critical,0.95)   [fact:DL]
+  (2) CriticalRisk(v0) ∨ ¬DL_Risk(v0,Critical,v1) ∨ ¬GE(v1,0.8)   [rule R5_dl_critical]
+  (3) ¬CriticalRisk(v0) ∨ RequiresICU(v0)   [rule R14_critical_icu]
+  (4) ¬RequiresICU(P1)   [negated query]
+  (5) ¬CriticalRisk(P1)   [resolvent {v0/P1}]  from (4),(3)
+  (6) ¬DL_Risk(P1,Critical,v0) ∨ ¬GE(v0,0.8)   [resolvent {v0/P1}]  from (5),(2)
+  (7) □ (empty clause)   [resolvent {v0/0.95}]  from (6),(1)
+  Backward-chaining proof tree:
+    RequiresICU(P1)   [R14_critical_icu]
+      CriticalRisk(P1)   [R5_dl_critical]
+        DL_Risk(P1,Critical,0.95)   [fact:DL]
+        GE(0.95,0.8)   [builtin]
+
+? RequiresICU(P2)
+Resolution refutation: NOT ENTAILED (30 clauses generated)
+  saturation reached without deriving the empty clause: the query does not follow from the KB
+
+? RequiresUrgentEvaluation(P1)
+Resolution refutation: ENTAILED (18 clauses generated)
+  (1) LowBloodPressure(P1)   [fact:env]
+  (2) HasSymptom(P1,ChestPain)   [fact:env]
+  (3) ¬HasSymptom(v0,ChestPain) ∨ HighRisk(v0) ∨ ¬LowBloodPressure(v0)   [rule R1_chestpain_lowbp]
+  (4) ¬HighRisk(v0) ∨ RequiresUrgentEvaluation(v0)   [rule R4_high_urgent]
+  (5) ¬RequiresUrgentEvaluation(P1)   [negated query]
+  (6) ¬HighRisk(P1)   [resolvent {v0/P1}]  from (5),(4)
+  (7) ¬HasSymptom(P1,ChestPain) ∨ ¬LowBloodPressure(P1)   [resolvent {v0/P1}]  from (6),(3)
+  (8) ¬LowBloodPressure(P1)   [resolvent {}]  from (7),(2)
+  (9) □ (empty clause)   [resolvent {}]  from (8),(1)
+  Backward-chaining proof tree:
+    RequiresUrgentEvaluation(P1)   [R4_high_urgent]
+      HighRisk(P1)   [R1_chestpain_lowbp]
+        HasSymptom(P1,ChestPain)   [fact:env]
+        LowBloodPressure(P1)   [fact:env]

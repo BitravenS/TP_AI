@@ -1,0 +1,158 @@
+{
+ "name": "dynamic_icu_lost",
+ "description": "P4 (critical) arrives and ICU1 breaks down just before P1 is transferred.",
+ "resources": {
+  "doctors": [
+   {
+    "id": "D1",
+    "specialty": "Cardiology"
+   },
+   {
+    "id": "D2",
+    "specialty": "General"
+   }
+  ],
+  "nurses": [
+   {
+    "id": "N1"
+   },
+   {
+    "id": "N2"
+   },
+   {
+    "id": "N3"
+   }
+  ],
+  "beds": [
+   {
+    "id": "ICU1",
+    "type": "ICU"
+   },
+   {
+    "id": "ER1",
+    "type": "ER"
+   },
+   {
+    "id": "ER2",
+    "type": "ER"
+   },
+   {
+    "id": "EX1",
+    "type": "EXAM"
+   }
+  ],
+  "equipment": [
+   {
+    "id": "MON1",
+    "type": "Monitor",
+    "location": "ICU1"
+   }
+  ]
+ },
+ "patients": [
+  {
+   "id": "P1",
+   "age": 72,
+   "hr": 132,
+   "sbp": 84,
+   "spo2": 87,
+   "temp": 39.0,
+   "symptoms": [
+    "ChestPain",
+    "ShortnessOfBreath"
+   ],
+   "history": [
+    {
+     "hr": 105,
+     "sbp": 110,
+     "spo2": 95
+    },
+    {
+     "hr": 112,
+     "sbp": 105,
+     "spo2": 93
+    },
+    {
+     "hr": 118,
+     "sbp": 98,
+     "spo2": 91
+    },
+    {
+     "hr": 125,
+     "sbp": 90,
+     "spo2": 89
+    }
+   ]
+  },
+  {
+   "id": "P2",
+   "age": 45,
+   "hr": 104,
+   "sbp": 115,
+   "spo2": 94,
+   "temp": 38.8,
+   "rr": 21,
+   "symptoms": [
+    "Fever"
+   ]
+  },
+  {
+   "id": "P3",
+   "age": 30,
+   "hr": 82,
+   "sbp": 120,
+   "spo2": 98,
+   "temp": 37.1,
+   "rr": 15,
+   "symptoms": [
+    "AbdominalPain"
+   ]
+  }
+ ],
+ "events": [
+  {
+   "before": "TransferPatient(P1,*)",
+   "description": "ICU1 becomes unavailable AND a new critical patient P4 arrives",
+   "resource_down": "ICU1",
+   "new_patient": {
+    "id": "P4",
+    "age": 63,
+    "hr": 140,
+    "sbp": 82,
+    "spo2": 86,
+    "temp": 38.4,
+    "rr": 28,
+    "symptoms": [
+     "ChestPain",
+     "AlteredConsciousness"
+    ],
+    "history": [
+     {
+      "hr": 100,
+      "sbp": 108,
+      "spo2": 94,
+      "rr": 20
+     },
+     {
+      "hr": 110,
+      "sbp": 100,
+      "spo2": 92,
+      "rr": 22
+     },
+     {
+      "hr": 120,
+      "sbp": 94,
+      "spo2": 90,
+      "rr": 24
+     },
+     {
+      "hr": 130,
+      "sbp": 88,
+      "spo2": 88,
+      "rr": 26
+     }
+    ]
+   }
+  }
+ ]
+}
