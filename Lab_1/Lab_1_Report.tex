@@ -1,0 +1,101 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{hyperref}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\title{Lab N$^\circ$1: Machine Learning\\[2pt]\large KNN and Logistic Regression on the Iris dataset}
+\author{Malek Tababi \and Med Aziz Hadadi \and Fares Slimen\\[2pt] GL4, INSAT}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+
+\section{Goal and setup}
+In this lab we went through the usual supervised learning steps on the Iris dataset: inspect the data, split it, train a K-Nearest Neighbors (KNN) classifier and a Logistic Regression model, and compare them. We worked in Python with pandas, NumPy, SciPy, matplotlib and scikit-learn. The data comes from the provided gist (150 flowers, 3 species, 4 measurements in cm). The notebook is \texttt{Lab\_1.ipynb}.
+
+Two rules we followed throughout: the \texttt{Id} column is never used as a feature, and both models are trained and tested on the same split, which is 80\% / 20\% (120 training and 30 test flowers), stratified by species, with a fixed \texttt{random\_state} (67) so the run can be repeated.
+
+\section{Looking at the data}
+The table has 150 rows and no missing values. \texttt{Id} is just a row counter and \texttt{Species} is the only categorical column, with 50 flowers per class. The per-species statistics show that the petal measurements carry most of the information: the mean petal length is 1.46, 4.26 and 5.55~cm for setosa, versicolor and virginica, and the spread inside each class is small compared with these gaps. Setosa never overlaps with the others on petal size. Sepal width is the least useful feature because the three classes overlap a lot on it.
+
+\section{KNN}
+With $k=5$ the classifier gets 28 of the 30 test flowers right (0.933): one versicolor is predicted as virginica and one virginica as versicolor. We then tried every $k$ from 1 to 20 (Figure~\ref{fig:k}). The accuracy goes from 0.900 for $k$ between 1 and 4 up to 0.967, which is reached for $k=7$ and for most larger values. Very small $k$ reacts to single noisy points, but with 30 test points the differences are one or two flowers, so we do not read much into the choice of $k$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{figures/knn_accuracy_vs_k.png}
+\caption{KNN test accuracy for $k$ from 1 to 20.}
+\label{fig:k}
+\end{figure}
+
+\section{Logistic Regression}
+The scatter plot of sepal length against petal width (Figure~\ref{fig:scatter}) isolates setosa, but versicolor and virginica overlap for sepal lengths around 6 to 7~cm, so these two features alone cannot separate all three species. Using the four features, Logistic Regression reaches 0.933 on the test set (28 of 30), with the same two mistakes as KNN with $k=5$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{figures/scatter_sepal_petal.png}
+\caption{Sepal length against petal width.}
+\label{fig:scatter}
+\end{figure}
+
+\section{Comparing the two models}
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+Model & Test accuracy \\
+\midrule
+KNN, $k=5$ & 0.933 \\
+KNN, best $k$ (7) & 0.967 \\
+Logistic Regression & 0.933 \\
+\bottomrule
+\end{tabular}
+\caption{Results on the single 80/20 split.}
+\end{table}
+
+On this one split KNN with $k=5$ and Logistic Regression tie, and the best KNN is one flower ahead, but that $k$ was chosen by looking at the test set, so the advantage is not reliable. Setosa is the easiest species for both models, and every mistake is between versicolor and virginica (Figure~\ref{fig:cm}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/confusion_comparison.png}
+\caption{Confusion matrices of the best KNN and of Logistic Regression.}
+\label{fig:cm}
+\end{figure}
+
+Since one flower is 3.3 points of accuracy, we did not want to trust a single split. We repeated the experiment with 100 different random splits (Table~\ref{tab:seeds}, Figure~\ref{fig:seeds}).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Model & Mean & Std & Min & Max \\
+\midrule
+KNN, $k=5$ & 0.968 & 0.023 & 0.933 & 1.000 \\
+Logistic Regression & 0.966 & 0.029 & 0.900 & 1.000 \\
+\bottomrule
+\end{tabular}
+\caption{Test accuracy over 100 random splits.}
+\label{tab:seeds}
+\end{table}
+
+KNN did better on 21 splits, Logistic Regression on 13, and they tied on 66. The mean difference is 0.002, much smaller than the spread. Five-fold cross-validation says the same thing (0.967 for both).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.4\textwidth]{figures/seeds_boxplot.png}
+\caption{Test accuracy of both models over 100 random splits.}
+\label{fig:seeds}
+\end{figure}
+
+\section{Conclusion}
+The main result is that KNN and Logistic Regression perform about the same on Iris. The dataset is small and the classes are well separated, so both methods end up around 95 to 97\% accuracy, and the small gaps we saw on a single split depend on the split. The practical lessons are to check and clean the data first, to keep the test set for the final evaluation only, and to compare models over several splits when the test set is as small as 30 samples. The remaining errors always involve versicolor and virginica, which are the two species that really overlap.
+
+\end{document}
