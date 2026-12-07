@@ -68,9 +68,9 @@ Initial environment:
 
 [4] Resource-allocation search (Block 4)
   strategy     cost  expanded  generated  time(ms)
-  ucs         19.47         3         10      0.03
-  astar       19.47         3         10      0.02
-  fcfs        19.47         3          3      0.02
+  ucs         19.47         3         10      0.01
+  astar       19.47         3         10      0.01
+  fcfs        19.47         3          3      0.01
   Selected allocation (A*):
     P1: bed ICU1 (ICU), doctor D1, nurse N1   [exact]
     P2: bed ER1 (ER), doctor D2, nurse -   [exact]
@@ -161,9 +161,9 @@ Initial environment:
 
 [4] Resource-allocation search (Block 4)
   strategy     cost  expanded  generated  time(ms)
-  ucs        435.05         6         10      0.04
-  astar      435.05         5          9      0.02
-  fcfs       482.12         4          4      0.02
+  ucs        435.05         6         10      0.02
+  astar      435.05         5          9      0.01
+  fcfs       482.12         4          4      0.01
   Selected allocation (A*):
     P4: bed ER1 (ER), doctor D1, nurse N1   [downgrade]
     P1: bed ER2 (ER), doctor D2 (generalist cover), nurse N2   [downgrade]

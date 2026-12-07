@@ -38,9 +38,8 @@ def test_arithmetic_threshold_blocks_low_confidence():
     assert not kb(dl=0.5).holds(parse_atom("RequiresICU(P1)"))
 
 
-def test_backward_chaining_finds_proof_and_bindings():
-    sols = list(kb().prove(parse_atom("RequiresICU(x)")))
-    assert len(sols) == 1 and subst_atom(parse_atom("RequiresICU(x)"), sols[0][0]) == parse_atom("RequiresICU(P1)")
+def test_query_with_variable_returns_bindings():
+    assert kb().query("RequiresICU", Var("x")) == [parse_atom("RequiresICU(P1)")]
 
 
 def test_resolution_entailed_with_trace():

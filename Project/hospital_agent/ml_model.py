@@ -1,11 +1,9 @@
 """Block 3a — classical Machine Learning: risk level from the *current* structured patient state."""
 from __future__ import annotations
 
-import json
+import warnings
 from pathlib import Path
 from typing import Dict, List, Tuple
-
-import warnings
 
 import joblib
 import numpy as np
@@ -42,14 +40,52 @@ def candidate_models() -> Dict[str, object]:
 
 
 def metrics(y_true, y_pred) -> Dict:
-    cm = confusion_matrix(y_true, y_pred, labels=range(4))
-    under = float(np.mean(np.asarray(y_pred) < np.asarray(y_true)))
+    """Accuracy, macro-F1, confusion matrix, per-class report and the share of *under-triaged* patients (predicted lower than true)."""
     return dict(accuracy=float(accuracy_score(y_true, y_pred)), macro_f1=float(f1_score(y_true, y_pred, average="macro")),
-                under_triage_rate=under, confusion_matrix=cm.tolist(),
+                under_triage_rate=float(np.mean(np.asarray(y_pred) < np.asarray(y_true))),
+                confusion_matrix=confusion_matrix(y_true, y_pred, labels=range(4)).tolist(),
                 report=classification_report(y_true, y_pred, labels=range(4), target_names=LEVELS, output_dict=True, zero_division=0))
 
 
-def train(n: int = 8000, save: bool = True) -> Dict:
+def calibration(proba: np.ndarray, y_true: np.ndarray) -> Dict:
+    """Accuracy of the predictions grouped by their confidence (is a high probability trustworthy?)."""
+    conf, pred = proba.max(1), proba.argmax(1)
+    out = {}
+    for lo, hi in [(0, .5), (.5, .7), (.7, .9), (.9, 1.01)]:
+        m = (conf >= lo) & (conf < hi)
+        out[f"{lo:.1f}-{hi:.1f}"] = dict(n=int(m.sum()), accuracy=float((pred == y_true)[m].mean()) if m.any() else None)
+    return out
+
+
+class RiskML:
+    """Wraps the trained classifier; turns a ``Patient`` into a (level, probability, all probabilities) prediction."""
+
+    def __init__(self, model):
+        self.model = model
+
+    @classmethod
+    def load(cls) -> "RiskML":
+        path = MODEL_DIR / "risk_ml.joblib"
+        return cls(joblib.load(path)) if path.exists() else train()[0]
+
+    def save(self) -> None:
+        MODEL_DIR.mkdir(exist_ok=True)
+        joblib.dump(self.model, MODEL_DIR / "risk_ml.joblib", compress=3)
+
+    @staticmethod
+    def features(p) -> pd.DataFrame:
+        row = dict(age=p.age, hr=p.hr, sbp=p.sbp, spo2=p.spo2, temp=p.temp, rr=p.rr)
+        row.update({col: int(sym in p.symptoms) for sym, col in SYMPTOM_MAP.items()})
+        return pd.DataFrame([row])[STATIC_FEATURES]
+
+    def predict(self, p) -> Tuple[str, float, List[float]]:
+        proba = self.model.predict_proba(self.features(p))[0]
+        i = int(np.argmax(proba))
+        return LEVELS[i], float(proba[i]), proba.tolist()
+
+
+def train(n: int = 8000) -> Tuple[RiskML, Dict]:
+    """Compare the five candidate models by 5-fold CV on the training split, keep the best, evaluate it once on the test split."""
     df = make_static_dataset(n=n, seed=0)
     X, y = df[STATIC_FEATURES], df["risk"]
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, random_state=SEED, stratify=y)
@@ -62,41 +98,8 @@ def train(n: int = 8000, save: bool = True) -> Dict:
         fitted[name] = m
     best = max(results, key=lambda k: results[k]["cv_macro_f1_mean"])  # selection on CV only (test set untouched)
     model = fitted[best]
-    proba = model.predict_proba(Xte)
-    conf = proba.max(1)
-    pred = proba.argmax(1)
-    calib = {f"{lo:.1f}-{hi:.1f}": dict(n=int(((conf >= lo) & (conf < hi)).sum()),
-                                        accuracy=float((pred == yte.values)[(conf >= lo) & (conf < hi)].mean()) if ((conf >= lo) & (conf < hi)).any() else None)
-             for lo, hi in [(0, .5), (.5, .7), (.7, .9), (.9, 1.01)]}
-    out = dict(dataset=dict(n=n, class_distribution={LEVELS[i]: int((y == i).sum()) for i in range(4)}, train=len(Xtr), test=len(Xte)),
-               selected=best, models=results, calibration=calib)
+    report = dict(dataset=dict(n=n, class_distribution={LEVELS[i]: int((y == i).sum()) for i in range(4)}, train=len(Xtr), test=len(Xte)),
+                  selected=best, models=results, calibration=calibration(model.predict_proba(Xte), yte.values))
     if hasattr(model, "feature_importances_"):
-        out["feature_importance"] = dict(sorted(zip(STATIC_FEATURES, map(float, model.feature_importances_)), key=lambda t: -t[1]))
-    if save:
-        MODEL_DIR.mkdir(exist_ok=True)
-        joblib.dump(model, MODEL_DIR / "risk_ml.joblib", compress=3)
-        (MODEL_DIR / "risk_ml_metrics.json").write_text(json.dumps(out, indent=1))
-    out["_model"], out["_test"] = model, (Xte, yte)
-    return out
-
-
-class RiskML:
-    """Wraps the trained classifier; turns a ``Patient`` into a (level, probability) prediction."""
-
-    def __init__(self, model=None):
-        if model is None:
-            path = MODEL_DIR / "risk_ml.joblib"
-            model = joblib.load(path) if path.exists() else train()["_model"]
-        self.model = model
-
-    @staticmethod
-    def features(p) -> pd.DataFrame:
-        row = dict(age=p.age, hr=p.hr, sbp=p.sbp, spo2=p.spo2, temp=p.temp, rr=p.rr)
-        for sym, col in SYMPTOM_MAP.items():
-            row[col] = int(sym in p.symptoms)
-        return pd.DataFrame([row])[STATIC_FEATURES]
-
-    def predict(self, p) -> Tuple[str, float, List[float]]:
-        proba = self.model.predict_proba(self.features(p))[0]
-        i = int(np.argmax(proba))
-        return LEVELS[i], float(proba[i]), proba.tolist()
+        report["feature_importance"] = dict(sorted(zip(STATIC_FEATURES, map(float, model.feature_importances_)), key=lambda t: -t[1]))
+    return RiskML(model), report

@@ -29,5 +29,6 @@ BLOCK 2 SHOWCASE — unification, deduction and resolution
      (7) □ (empty clause)   [resolvent {v0/0.91}]  from (6),(1)
 
 4. Low-confidence evidence DL_Risk(P1,Critical,0.55) does NOT pass the GE(p,0.8) test
+   Query RequiresICU(P1)?
    Resolution refutation: NOT ENTAILED (2 clauses generated)
      saturation reached without deriving the empty clause: the query does not follow from the KB

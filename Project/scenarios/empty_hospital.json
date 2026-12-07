@@ -1,0 +1,11 @@
+{
+ "name": "empty_hospital",
+ "description": "Default resources for the interactive shell: no patients yet (add them with the `patient` command).",
+ "resources": {
+  "doctors": [{"id": "D1", "specialty": "Cardiology"}, {"id": "D2", "specialty": "General"}],
+  "nurses": [{"id": "N1"}, {"id": "N2"}],
+  "beds": [{"id": "ICU1", "type": "ICU"}, {"id": "ER1", "type": "ER"}, {"id": "ER2", "type": "ER"}, {"id": "EX1", "type": "EXAM"}],
+  "equipment": [{"id": "MON1", "type": "Monitor", "location": "ICU1"}]
+ },
+ "patients": []
+}

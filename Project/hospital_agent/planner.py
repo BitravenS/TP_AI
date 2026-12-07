@@ -9,7 +9,7 @@ from __future__ import annotations
 import heapq
 import itertools
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Set, Tuple
 
 from .logic import Atom, KnowledgeBase, Var, parse_atom, subst_atom
 from .search import PRIORITY_RANK, SearchResult
@@ -71,9 +71,7 @@ class GroundAction:
 
 
 def applicable_actions(state: FrozenSet[Atom], static_idx: Dict[str, List[Atom]]) -> List[GroundAction]:
-    idx = {k: list(v) for k, v in static_idx.items()}
-    for a in state:
-        idx.setdefault(a.pred, []).append(a)
+    idx = {**static_idx, **KnowledgeBase.index(sorted(state, key=str))}     # static/dynamic predicates are disjoint; sorted => reproducible
     out = []
     for sc in SCHEMAS:
         for s, _ in KnowledgeBase.match(sc.pre, idx, {}):
@@ -97,7 +95,7 @@ def alloc_facts(result: SearchResult) -> Set[Atom]:
     return out
 
 
-def goal_for(result: SearchResult, needs_urgent: Set[str], env_evaluated: Set[str]) -> Set[Atom]:
+def goal_for(result: SearchResult, needs_urgent: Set[str]) -> Set[Atom]:
     """Goal literals implied by the allocation (each plan action adds at most one of them -> goal-count is admissible)."""
     G: Set[Atom] = set()
     for pid, a in result.assignments.items():
@@ -134,7 +132,7 @@ def make_plan(facts: Iterable[Atom], result: SearchResult, priorities: Dict[str,
     alloc = alloc_facts(result)
     # the patients being planned are exactly those in the allocation; others' dynamic literals are irrelevant
     planned = {pid for pid, a in result.assignments.items() if a.quality != "deferred"}
-    static = [f for f in facts if f.pred not in DYNAMIC] + list(alloc)
+    static = [f for f in facts if f.pred not in DYNAMIC] + sorted(alloc, key=str)
     static_idx = KnowledgeBase.index(static)
     init = frozenset(f for f in facts if f.pred in DYNAMIC and (not f.args or f.args[0] in planned or f.pred == "Available"))
     if goal <= init:

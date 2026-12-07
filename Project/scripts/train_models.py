@@ -1,4 +1,4 @@
-"""Train and evaluate the ML and DL risk models; writes models/ and outputs/ (metrics + figures)."""
+"""Train and evaluate the ML and DL risk models; writes models/ (weights) and outputs/ (metrics + figures)."""
 import json
 import sys
 from pathlib import Path
@@ -30,16 +30,18 @@ def plot_cm(ax, cm, title):
     ax.set_title(title, fontsize=9)
 
 
-ml = ml_model.train()
+ml_risk, ml = ml_model.train()
+dl_risk, dl = dl_model.train()
+ml_risk.save()
+dl_risk.save()
 print("ML selected:", ml["selected"])
 for k, v in ml["models"].items():
     print(f"  {k:<20} cv F1 {v['cv_macro_f1_mean']:.3f}±{v['cv_macro_f1_std']:.3f} | test acc {v['accuracy']:.3f} macroF1 {v['macro_f1']:.3f} under-triage {v['under_triage_rate']:.3f}")
-dl = dl_model.train()
 print("GRU: acc %.3f macroF1 %.3f under-triage %.3f (best epoch %d)" % (dl["gru"]["accuracy"], dl["gru"]["macro_f1"], dl["gru"]["under_triage_rate"], dl["best_epoch"]))
 for k, v in dl["baselines"].items():
     print(f"  {k}: acc {v['accuracy']:.3f} macroF1 {v['macro_f1']:.3f} under-triage {v['under_triage_rate']:.3f}")
 
-fig, ax = plt.subplots(1, 4, figsize=(17, 4))
+_, ax = plt.subplots(1, 4, figsize=(17, 4))
 plot_cm(ax[0], ml["models"][ml["selected"]]["confusion_matrix"], f"ML: {ml['selected']} (static)")
 plot_cm(ax[1], dl["baselines"]["RandomForest on LAST reading only (classical ML view)"]["confusion_matrix"], "RF on last reading only")
 plot_cm(ax[2], dl["baselines"]["RandomForest on flattened 5 readings"]["confusion_matrix"], "RF on flattened sequence")
@@ -58,5 +60,4 @@ if "feature_importance" in ml:
     fi = ml["feature_importance"]
     plt.barh(list(fi)[::-1], list(fi.values())[::-1])
     plt.title(f"{ml['selected']} feature importance"); plt.tight_layout(); plt.savefig(OUT / "ml_feature_importance.png", dpi=130)
-summary = {"ml": {k: v for k, v in ml.items() if not k.startswith("_")}, "dl": {k: v for k, v in dl.items() if not k.startswith("_")}}
-(OUT / "model_evaluation.json").write_text(json.dumps(summary, indent=1))
+(OUT / "model_evaluation.json").write_text(json.dumps({"ml": ml, "dl": dl}, indent=1))

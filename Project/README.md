@@ -5,7 +5,7 @@ A **simulated** emergency department in which one agent combines knowledge repre
 STRIPS planning, and **re-plans when the world changes**. It is a decision-support prototype for teaching:
 it gives no real medical diagnosis or treatment advice, and the patient data are synthetic.
 
-Full write-up: [`REPORT.md`](REPORT.md) · raw transcripts and figures: [`outputs/`](outputs/)
+Plain-language overview: [`COMPANION.md`](COMPANION.md) · Full write-up: [`REPORT.md`](REPORT.md) · raw transcripts and figures: [`outputs/`](outputs/)
 
 ## Quick start
 ```bash
@@ -19,18 +19,18 @@ python scripts/run_demo.py                      # regenerates outputs/demo_*.txt
 python scripts/train_models.py                  # re-trains/evaluates ML + DL (models/ and outputs/)
 python scripts/benchmark_search.py              # UCS vs A* vs FCFS experiment
 ```
-The trained models are committed in `models/`; they are retrained automatically if missing.
+The trained models are committed in `models/` (`RiskML.load()` / `RiskDL.load()` retrain in memory if they are missing).
 
 ## Layout
 | Path | Block | Content |
 |---|---|---|
 | `hospital_agent/environment.py` | 1 | entities, state, JSON interface, conversion to symbolic facts |
-| `hospital_agent/logic.py`, `rules.py` | 2 | unification, forward/backward chaining with traces, resolution refutation, 31 Horn rules |
+| `hospital_agent/logic.py`, `rules.py` | 2 | unification, forward chaining with explanations, resolution refutation with traces, 31 Horn rules |
 | `hospital_agent/data_gen.py`, `ml_model.py`, `dl_model.py` | 3 | synthetic datasets, 5 ML models compared, GRU on vital-sign sequences |
 | `hospital_agent/search.py` | 4 | allocation problem, UCS, A\*, FCFS baseline |
 | `hospital_agent/planner.py` | 5 | STRIPS schemas, A\* planner, priority scheduling, plan validator |
 | `hospital_agent/agent.py`, `cli.py` | 6 | integrated agent loop, change detection, command-line / REPL |
-| `scenarios/*.json` | 1, 6 | the 5 scenarios (initial state + timed events) |
+| `scenarios/*.json` | 1, 6 | the 5 scenarios (initial state + timed events) + `empty_hospital` (default for the REPL) |
 | `tests/` | all | unit and integration tests |
 
 ## Scenario input format (JSON)

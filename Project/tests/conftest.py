@@ -15,7 +15,7 @@ from hospital_agent.ml_model import RiskML  # noqa: E402
 
 @pytest.fixture(scope="session")
 def models():
-    return RiskML(), RiskDL()
+    return RiskML.load(), RiskDL.load()
 
 
 @pytest.fixture

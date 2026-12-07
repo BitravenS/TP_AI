@@ -38,6 +38,7 @@ from .logic import A, KnowledgeBase, Var
 BASE_WEIGHT = {"Critical": 8.0, "High": 4.0, "Medium": 2.0, "Low": 1.0}
 PRIORITY_RANK = {"Low": 0, "Medium": 1, "High": 2, "Critical": 3}
 BED_RANK = {"EXAM": 0, "ER": 1, "ICU": 2}
+BED_FOR = (("RequiresICU", "ICU"), ("RequiresEmergencyBed", "ER"), ("RequiresExamRoom", "EXAM"))   # strongest need first
 C_DOWNGRADE, C_DEFER, C_OVER_STEP, C_SPECIALIST_WASTE, C_COVER = 10.0, 20.0, 2.0, 1.0, 4.0
 
 
@@ -61,25 +62,17 @@ class Need:
 
 def extract_needs(kb: KnowledgeBase, env: Environment, severity: Dict[str, float], pids: List[str]) -> List[Need]:
     """Read the conclusions of the reasoning engine (forward-chained KB) as search requirements."""
+    doctors = {r.id for r in env.resources.values() if r.kind == "doctor"}
     needs = []
-    docs = {r.id: r for r in env.resources.values() if r.kind == "doctor"}
     for order, pid in enumerate(pids):
         holds = lambda pred, *a: kb.holds(A(pred, pid, *a))
         prio = max((lvl for lvl in PRIORITY_RANK if holds("Priority", lvl)), key=PRIORITY_RANK.get, default="Medium")
-        if holds("RequiresICU"):
-            bed = "ICU"
-        elif holds("RequiresEmergencyBed"):
-            bed = "ER"
-        elif holds("RequiresExamRoom"):
-            bed = "EXAM"
-        else:
-            bed = "ER"  # no conclusion available -> cautious default
-        qualified = tuple(sorted(f.args[0] for f in kb.query("Qualified", Var("d"), pid)
-                                 if f.args[0] in docs))
-        cover = tuple(sorted(f.args[0] for f in kb.query("CoverAvailable", Var("d"), pid) if f.args[0] in docs and f.args[0] not in qualified))
-        specs = tuple(sorted({f.args[1] for f in kb.all_facts if f.pred == "RequiresSpecialist" and f.args[0] == pid}))
-        needs.append(Need(pid, prio, severity.get(pid, 0.5), bed, holds("RequiresDoctor"), holds("RequiresNurse"),
-                          qualified, cover, specs, order))
+        bed = next((b for pred, b in BED_FOR if holds(pred)), "ER")      # no conclusion available -> cautious default
+        doctors_for = lambda pred: tuple(sorted(f.args[0] for f in kb.query(pred, Var("d"), pid) if f.args[0] in doctors))
+        qualified = doctors_for("Qualified")
+        cover = tuple(d for d in doctors_for("CoverAvailable") if d not in qualified)
+        specs = tuple(sorted({f.args[1] for f in kb.query("RequiresSpecialist", pid, Var("t"))}))
+        needs.append(Need(pid, prio, severity.get(pid, 0.5), bed, holds("RequiresDoctor"), holds("RequiresNurse"), qualified, cover, specs, order))
     return needs
 
 
@@ -91,38 +84,37 @@ class Choice:
     nurse: bool
     cost: float
     quality: str                  # exact | over | downgrade | deferred
+    reqs: Tuple[int, ...] = ()    # indices of the resource classes this choice consumes (one unit each)
+    cover: bool = False           # doctor is a generalist covering a missing specialist
 
 
 class AllocationProblem:
     def __init__(self, env: Environment, needs: List[Need]):
         self.env = env
         self.needs = sorted(needs, key=lambda n: (-PRIORITY_RANK[n.priority], -n.severity, n.arrival))
-        # resource classes and capacities (only what is currently free)
-        self.bed_cap = {t: len(env.free("bed", t)) for t in BED_RANK}
-        self.nurse_cap = len(env.free("nurse"))
-        specs = sorted({r.subtype for r in env.free("doctor")})
-        self.doc_cap = {s: len(env.free("doctor", s)) for s in specs}
-        self.classes = [("bed", t) for t in BED_RANK] + [("doc", s) for s in specs] + [("nurse", "")]
-        self.cidx = {c: i for i, c in enumerate(self.classes)}
-        self.cap = tuple([self.bed_cap[t] for t in BED_RANK] + [self.doc_cap[s] for s in specs] + [self.nurse_cap])
+        # resource classes (interchangeable units) and their capacity = what is currently free
+        capacity = {("bed", t): len(env.free("bed", t)) for t in BED_RANK}
+        capacity.update({("doc", s): len(env.free("doctor", s)) for s in sorted({r.subtype for r in env.free("doctor")})})
+        capacity[("nurse", "")] = len(env.free("nurse"))
+        self.classes, self.cap = list(capacity), tuple(capacity.values())
         self.options: List[List[Choice]] = [self._options(n) for n in self.needs]
-        self.min_cost = [min(c.cost for c in opts) for opts in self.options]
-        self.suffix = [0.0] * (len(self.needs) + 1)
+        self.suffix = [0.0] * (len(self.needs) + 1)      # suffix[i] = Σ_{j≥i} cheapest option of j  (the A* heuristic)
         for i in range(len(self.needs) - 1, -1, -1):
-            self.suffix[i] = self.suffix[i + 1] + self.min_cost[i]
-        self.initial = (0, tuple(0 for _ in self.classes))
+            self.suffix[i] = self.suffix[i + 1] + min(c.cost for c in self.options[i])
+        self.initial = (0, (0,) * len(self.classes))
 
     # -- action model
     def _options(self, n: Need) -> List[Choice]:
-        opts: List[Choice] = []
-        doc_specs = [(None, 0.0)]
+        cidx = self.classes.index
+        doc_specs = [(None, 0.0, False)]
         if n.doctor:
-            docs = {r.id: r for r in self.env.free("doctor")}
-            exact = {docs[d].subtype for d in n.qualified if d in docs}
-            doc_specs = [(s, 0.0 if s in n.specialties else C_SPECIALIST_WASTE) for s in sorted(exact)]
-            doc_specs += [(s, C_COVER) for s in sorted({docs[d].subtype for d in n.cover if d in docs} - exact)]
+            docs = {r.id: r.subtype for r in self.env.free("doctor")}
+            exact = {docs[d] for d in n.qualified if d in docs}
+            doc_specs = [(s, 0.0 if s in n.specialties else C_SPECIALIST_WASTE, False) for s in sorted(exact)]
+            doc_specs += [(s, C_COVER, True) for s in sorted({docs[d] for d in n.cover if d in docs} - exact)]
+        opts: List[Choice] = []
         for bed in BED_RANK:
-            if self.bed_cap[bed] == 0:
+            if self.cap[cidx(("bed", bed))] == 0:
                 continue
             diff = BED_RANK[bed] - BED_RANK[n.bed]
             if diff == 0:
@@ -135,29 +127,21 @@ class AllocationProblem:
                 q, tag = C_DOWNGRADE, "downgrade"
             else:
                 continue                      # cannot treat an ER patient in a mere exam room, etc.
-            for ds, extra in doc_specs:
-                opts.append(Choice(bed, ds, n.nurse, n.weight * (q + extra), tag))
+            for spec, extra, cover in doc_specs:
+                reqs = [cidx(("bed", bed))] + ([cidx(("doc", spec))] if spec else []) + ([cidx(("nurse", ""))] if n.nurse else [])
+                opts.append(Choice(bed, spec, n.nurse, n.weight * (q + extra), tag, tuple(reqs), cover))
         opts.append(Choice(None, None, False, n.weight * C_DEFER, "deferred"))
         return opts
 
     def applicable(self, state) -> List[Tuple[Choice, Tuple[int, ...]]]:
+        """Choices for the next patient that fit in the remaining capacity, with the resulting usage vector."""
         i, use = state
         out = []
         for ch in self.options[i]:
             new = list(use)
-            ok = True
-            reqs = []
-            if ch.bed:
-                reqs.append(self.cidx[("bed", ch.bed)])
-            if ch.doctor_spec:
-                reqs.append(self.cidx[("doc", ch.doctor_spec)])
-            if ch.nurse:
-                reqs.append(self.cidx[("nurse", "")])
-            for r in reqs:
+            for r in ch.reqs:
                 new[r] += 1
-                if new[r] > self.cap[r]:
-                    ok = False
-            if ok:
+            if all(new[r] <= self.cap[r] for r in ch.reqs):
                 out.append((ch, tuple(new)))
         return out
 
@@ -206,68 +190,54 @@ def solve(problem: AllocationProblem, strategy: str = "astar", node_limit: int =
     t0 = time.perf_counter()
     if strategy == "fcfs":
         return _fcfs(problem, t0)
-    use_h = strategy == "astar"
-    tick = itertools.count()
+    h = problem.h if strategy == "astar" else (lambda state: 0.0)
+    tick = itertools.count()                                   # FIFO tie-break between equal f
     start = problem.initial
-    frontier = [((problem.h(start) if use_h else 0.0), next(tick), 0.0, start, None, None)]
-    best_g: Dict[tuple, float] = {start: 0.0}
+    frontier = [(h(start), next(tick), 0.0, start, None)]      # (f, tie, g, state, path); path = (choice, parent path)
+    best_g = {start: 0.0}
     expanded = generated = 0
-    goal = None
     while frontier:
-        f, _, g, state, parent, choice = heapq.heappop(frontier)
-        if g > best_g.get(state, 1e18) + 1e-12:
-            continue
-        node = (state, parent, choice, g)
+        _, _, g, state, path = heapq.heappop(frontier)
+        if g > best_g[state] + 1e-12:
+            continue                                           # stale entry: a cheaper way to this state was found
         if problem.is_goal(state):
-            goal = node
             break
         expanded += 1
         if expanded > node_limit:
             raise RuntimeError("node limit exceeded")
         for ch, new_use in problem.applicable(state):
-            ns = (state[0] + 1, new_use)
-            ng = g + ch.cost
-            if ng < best_g.get(ns, 1e18) - 1e-12:
+            ns, ng = (state[0] + 1, new_use), g + ch.cost
+            if ng < best_g.get(ns, float("inf")) - 1e-12:
                 best_g[ns] = ng
                 generated += 1
-                heapq.heappush(frontier, (ng + (problem.h(ns) if use_h else 0.0), next(tick), ng, ns, node, ch))
-    # reconstruct
-    choices: List[Choice] = []
-    node = goal
-    while node and node[2] is not None:
-        choices.append(node[2])
-        node = node[1]
-    choices.reverse()
-    return _materialise(problem, choices, goal[3], strategy, expanded, generated, time.perf_counter() - t0)
+                heapq.heappush(frontier, (ng + h(ns), next(tick), ng, ns, (ch, path)))
+    choices = []
+    while path:
+        choices.append(path[0])
+        path = path[1]
+    return _materialise(problem, choices[::-1], g, strategy, expanded, generated, time.perf_counter() - t0)
 
 
 def _fcfs(problem: AllocationProblem, t0: float) -> SearchResult:
     """Baseline: arrival order, each patient takes the cheapest option that fits at that moment (no look-ahead, no priorities)."""
-    order = sorted(range(len(problem.needs)), key=lambda k: problem.needs[k].arrival)
-    use = list(problem.initial[1])
     picked: Dict[int, Choice] = {}
-    total = 0.0
-    for k in order:
-        st = (k, tuple(use))
-        feasible = problem.applicable(st)
-        ch, new = min(feasible, key=lambda t: t[0].cost)
-        picked[k] = ch
-        use = list(new)
-        total += ch.cost
-    return _materialise(problem, [picked[k] for k in range(len(problem.needs))], total, "fcfs", len(order), len(order), time.perf_counter() - t0)
+    use = problem.initial[1]
+    for k in sorted(range(len(problem.needs)), key=lambda k: problem.needs[k].arrival):
+        picked[k], use = min(problem.applicable((k, use)), key=lambda t: t[0].cost)
+    n = len(picked)
+    choices = [picked[k] for k in range(n)]
+    return _materialise(problem, choices, sum(c.cost for c in choices), "fcfs", n, n, time.perf_counter() - t0)
 
 
 def _materialise(problem: AllocationProblem, choices: List[Choice], cost: float, strategy: str, expanded: int, generated: int, secs: float) -> SearchResult:
     """Replace resource classes by concrete ids (first free of each class, in id order)."""
     env = problem.env
     pool = {("bed", t): sorted(r.id for r in env.free("bed", t)) for t in BED_RANK}
-    pool.update({("doc", s): sorted(r.id for r in env.free("doctor", s)) for s in problem.doc_cap})
+    pool.update({c: sorted(r.id for r in env.free("doctor", c[1])) for c in problem.classes if c[0] == "doc"})
     pool[("nurse", "")] = sorted(r.id for r in env.free("nurse"))
     out: Dict[str, Assignment] = {}
     for need, ch in zip(problem.needs, choices):
-        a = Assignment(need.pid, ch.quality)
-        a.cover = bool(ch.doctor_spec and need.specialties and ch.doctor_spec not in need.specialties
-                       and not any(env.resources[d].subtype == ch.doctor_spec for d in need.qualified))
+        a = Assignment(need.pid, ch.quality, cover=ch.cover)
         if ch.bed:
             a.bed_class, a.bed = ch.bed, pool[("bed", ch.bed)].pop(0)
         if ch.doctor_spec:

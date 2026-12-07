@@ -1,4 +1,4 @@
-"""Block 2 — first-order Horn logic: terms, unification, forward/backward chaining, resolution.
+"""Block 2 — first-order Horn logic: terms, unification, forward chaining, resolution.
 
 Conventions (same as the handout): predicates and constants start with an upper-case
 letter (``HighRisk``, ``P1``, ``ChestPain``); variables are lower-case identifiers
@@ -6,6 +6,7 @@ letter (``HighRisk``, ``P1``, ``ChestPain``); variables are lower-case identifie
 """
 from __future__ import annotations
 
+import heapq
 import itertools
 import re
 from dataclasses import dataclass
@@ -139,10 +140,6 @@ def unify_atoms(a: Atom, b: Atom, s: Optional[Subst] = None) -> Optional[Subst]:
     return s
 
 
-def subst_term(t: Term, s: Subst) -> Term:
-    return walk(t, s)
-
-
 def subst_atom(a: Atom, s: Subst) -> Atom:
     return Atom(a.pred, tuple(walk(t, s) for t in a.args))
 
@@ -150,15 +147,10 @@ def subst_atom(a: Atom, s: Subst) -> Atom:
 _rename_counter = itertools.count(1)
 
 
-def standardize_apart(rule: Rule) -> Rule:
-    """Rename every variable of the rule with a fresh suffix (needed before each resolution/SLD step)."""
-    n = next(_rename_counter)
-    ren: Dict[Var, Var] = {}
-
-    def r(a: Atom) -> Atom:
-        return Atom(a.pred, tuple(ren.setdefault(t, Var(f"{t.name}_{n}")) if isinstance(t, Var) else t for t in a.args))
-
-    return Rule(rule.name, tuple(r(b) for b in rule.body), r(rule.head))
+def rename_apart(atoms: Iterable[Atom]) -> List[Atom]:
+    """Give every variable of ``atoms`` a fresh suffix (clauses must share no variable before they are resolved)."""
+    n, ren = next(_rename_counter), {}
+    return [Atom(a.pred, tuple(ren.setdefault(t, Var(f"{t.name}_{n}")) if isinstance(t, Var) else t for t in a.args)) for a in atoms]
 
 
 # --------------------------------------------------------------------------- knowledge base
@@ -167,19 +159,6 @@ class Derivation:
     fact: Atom
     rule: str
     premises: Tuple[Atom, ...]
-
-
-@dataclass
-class Proof:
-    goal: Atom
-    how: str  # "fact", "builtin" or a rule name
-    children: List["Proof"]
-
-    def lines(self, indent: int = 0) -> List[str]:
-        out = [f"{'  ' * indent}{self.goal}   [{self.how}]"]
-        for c in self.children:
-            out += c.lines(indent + 1)
-        return out
 
 
 class KnowledgeBase:
@@ -289,45 +268,6 @@ class KnowledgeBase:
                 lines += self.explain(p, depth + 1, seen)
         return lines
 
-    # -- backward chaining (SLD resolution with proof trees)
-    def prove(self, goal: Atom, max_depth: int = 12) -> Iterator[Tuple[Subst, Proof]]:
-        facts = self.index(self.base)
-        yield from self._prove(goal, {}, facts, max_depth)
-
-    def _prove(self, goal: Atom, s: Subst, facts: Dict[str, List[Atom]], depth: int) -> Iterator[Tuple[Subst, Proof]]:
-        g = subst_atom(goal, s)
-        if is_builtin(g):
-            if g.ground and eval_builtin(g):
-                yield s, Proof(g, "builtin", [])
-            return
-        for f in facts.get(g.pred, ()):
-            s2 = unify_atoms(g, f, s)
-            if s2 is not None:
-                yield s2, Proof(f, f"fact:{self.base[f]}", [])
-        if depth == 0:
-            return
-        for rule in self.rules:
-            if rule.head.pred != g.pred:
-                continue
-            r = standardize_apart(rule)
-            s2 = unify_atoms(g, r.head, s)
-            if s2 is None:
-                continue
-            for s3, kids in self._prove_all(list(r.body), s2, facts, depth - 1):
-                yield s3, Proof(subst_atom(g, s3), rule.name, kids)
-
-    def _prove_all(self, goals: List[Atom], s: Subst, facts, depth: int) -> Iterator[Tuple[Subst, List[Proof]]]:
-        if not goals:
-            yield s, []
-            return
-        for s2, p in self._prove(goals[0], s, facts, depth):
-            for s3, ps in self._prove_all(goals[1:], s2, facts, depth):
-                yield s3, [subst_proof(p, s3)] + ps
-
-
-def subst_proof(p: Proof, s: Subst) -> Proof:
-    return Proof(subst_atom(p.goal, s), p.how, [subst_proof(c, s) for c in p.children])
-
 
 # --------------------------------------------------------------------------- resolution refutation
 @dataclass(frozen=True)
@@ -390,7 +330,7 @@ def _tautology(lits: List[Lit]) -> bool:
 class ResolutionStep:
     idx: int
     clause: Clause
-    parents: Tuple[int, int] | None
+    parents: Optional[Tuple[int, int]]
     note: str
 
 
@@ -412,51 +352,48 @@ class ResolutionResult:
         return "\n".join(lines)
 
 
+def _resolvents(clause: Clause, lit: Lit, other: Clause) -> Iterator[Tuple[Clause, Subst]]:
+    """Binary resolvents of ``clause`` on ``lit`` with every complementary literal of ``other`` (renamed apart)."""
+    renamed = [Lit(a, l.neg) for a, l in zip(rename_apart(l.atom for l in other), other)]
+    for ol in renamed:
+        if ol.atom.pred != lit.atom.pred or ol.neg == lit.neg:
+            continue
+        s = unify_atoms(lit.atom, ol.atom, {})
+        if s is None:
+            continue
+        rest = _simplify([_subst_lit(x, s) for x in clause if x is not lit] + [_subst_lit(x, s) for x in renamed if x is not ol])
+        if rest is not None and not _tautology(rest):
+            yield canon(rest), s
+
+
 def resolution_prove(kb: KnowledgeBase, query: Atom, max_clauses: int = 20000) -> ResolutionResult:
     """Prove ``query`` by refutation: add ¬query and derive the empty clause (set-of-support strategy).
 
     Only the *base* facts and the rules are used (derived facts are *not*), so the proof is a genuine
     independent derivation.  Unit preference (shortest clause first) keeps the search focused.
     """
-    kb_clauses: List[Tuple[Clause, str]] = [((Lit(f, False),), f"fact:{src}") for f, src in kb.base.items()]
-    kb_clauses += [(rule_to_clause(r), f"rule {r.name}") for r in kb.rules]
-
-    nodes: Dict[int, Tuple[Clause, Optional[Tuple[int, int]], str]] = {}
-    by_clause: Dict[Clause, int] = {}
-    counter = itertools.count(1)
+    nodes: Dict[int, Tuple[Clause, Optional[Tuple[int, int]], str]] = {}   # id -> (clause, parents, note)
+    ids: Dict[Clause, int] = {}
+    index: Dict[Tuple[str, bool], List[int]] = {}                           # (pred, negated) -> clause ids
 
     def add(c: Clause, parents, note) -> Tuple[int, bool]:
-        if c in by_clause:
-            return by_clause[c], False
-        i = next(counter)
+        if c in ids:
+            return ids[c], False
+        i = ids[c] = len(nodes) + 1
         nodes[i] = (c, parents, note)
-        by_clause[c] = i
+        for l in c:
+            index.setdefault((l.atom.pred, l.neg), []).append(i)
         return i, True
 
-    usable: List[int] = []
-    for c, note in kb_clauses:
-        i, _ = add(c, None, note)
-        usable.append(i)
-    goal_clause = canon([Lit(query, True)])
-    gi, _ = add(goal_clause, None, "negated query")
+    for f, src in kb.base.items():
+        add((Lit(f, False),), None, f"fact:{src}")
+    for r in kb.rules:
+        add(rule_to_clause(r), None, f"rule {r.name}")
+    goal = canon([Lit(query, True)])
+    gi, _ = add(goal, None, "negated query")
 
-    index: Dict[Tuple[str, bool], List[int]] = {}
-
-    def register(i: int) -> None:
-        for l in nodes[i][0]:
-            index.setdefault((l.atom.pred, l.neg), []).append(i)
-
-    for i in usable:
-        register(i)
-    register(gi)
-
-    import heapq
-    sos = [(len(goal_clause), gi)]
-    generated = 0
-    empty_id: Optional[int] = None
-    done = set()
-
-    while sos and empty_id is None:
+    sos, done, generated = [(len(goal), gi)], set(), 0
+    while sos:
         _, ci = heapq.heappop(sos)
         if ci in done:
             continue
@@ -465,55 +402,30 @@ def resolution_prove(kb: KnowledgeBase, query: Atom, max_clauses: int = 20000) -
         for lit in clause:
             if is_builtin(lit.atom):
                 continue
-            for pj in list(index.get((lit.atom.pred, not lit.neg), [])):
-                other = nodes[pj][0]
-                # rename `other` apart from `clause`
-                n = next(_rename_counter)
-                ren: Dict[Var, Var] = {}
-                other_r = [Lit(Atom(l.atom.pred, tuple(ren.setdefault(t, Var(f"{t.name}_{n}")) if isinstance(t, Var) else t
-                                                       for t in l.atom.args)), l.neg) for l in other]
-                for ol in other_r:
-                    if ol.atom.pred != lit.atom.pred or ol.neg == lit.neg:
-                        continue
-                    s = unify_atoms(lit.atom, ol.atom, {})
-                    if s is None:
-                        continue
-                    rest = [x for x in clause if x is not lit] + [x for x in other_r if x is not ol]
-                    rest = [_subst_lit(x, s) for x in rest]
-                    rest = _simplify(rest)
-                    if rest is None or _tautology(rest):
-                        continue
-                    new = canon(rest)
+            for pj in list(index.get((lit.atom.pred, not lit.neg), ())):
+                for new, s in _resolvents(clause, lit, nodes[pj][0]):
                     generated += 1
                     note = "resolvent {" + ", ".join(f"{k.name.split('_')[0]}/{fmt_term(walk(v, s))}" for k, v in s.items()) + "}"
                     ni, fresh = add(new, (ci, pj), note)
-                    if fresh:
-                        register(ni)
-                        if not new:
-                            empty_id = ni
-                            break
-                        heapq.heappush(sos, (len(new), ni))
+                    if not fresh:
+                        continue
+                    if not new:
+                        return ResolutionResult(True, _refutation_steps(nodes, ni), generated)
+                    heapq.heappush(sos, (len(new), ni))
                     if generated > max_clauses:
                         return ResolutionResult(False, [], generated, "clause limit reached")
-                if empty_id is not None:
-                    break
-            if empty_id is not None:
-                break
+    return ResolutionResult(False, [], generated,
+                            "saturation reached without deriving the empty clause: the query does not follow from the KB")
 
-    if empty_id is None:
-        return ResolutionResult(False, [], generated,
-                                "saturation reached without deriving the empty clause: the query does not follow from the KB")
-    # collect ancestors of the empty clause
+
+def _refutation_steps(nodes, empty_id: int) -> List[ResolutionStep]:
+    """Keep only the ancestors of the empty clause and renumber them 1..k."""
     needed, stack = set(), [empty_id]
     while stack:
         i = stack.pop()
-        if i in needed:
-            continue
-        needed.add(i)
-        if nodes[i][1]:
-            stack.extend(nodes[i][1])
-    order = sorted(needed)
-    renum = {old: k + 1 for k, old in enumerate(order)}
-    steps = [ResolutionStep(renum[i], nodes[i][0], tuple(renum[p] for p in nodes[i][1]) if nodes[i][1] else None, nodes[i][2])
-             for i in order]
-    return ResolutionResult(True, steps, generated)
+        if i not in needed:
+            needed.add(i)
+            stack.extend(nodes[i][1] or ())
+    renum = {old: k + 1 for k, old in enumerate(sorted(needed))}
+    return [ResolutionStep(renum[i], nodes[i][0], tuple(renum[p] for p in nodes[i][1]) if nodes[i][1] else None, nodes[i][2])
+            for i in sorted(needed)]

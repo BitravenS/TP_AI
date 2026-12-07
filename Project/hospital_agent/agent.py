@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import fnmatch
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .dl_model import RiskDL
-from .environment import Environment, Patient
-from .logic import A, Atom, KnowledgeBase, Var, parse_atom, resolution_prove, subst_atom
+from .environment import Environment
+from .logic import A, Atom, KnowledgeBase, parse_atom, resolution_prove
 from .ml_model import RiskML
 from .planner import GroundAction, Plan, alloc_facts, causal_links, goal_for, make_plan, validate_plan
 from .rules import default_rules
@@ -15,6 +15,8 @@ from .search import AllocationProblem, SearchResult, extract_needs, solve
 
 SHOWN_PREDICATES = ["HighRisk", "MLHighRisk", "CriticalRisk", "RequiresUrgentEvaluation", "RequiresICU", "RequiresEmergencyBed",
                     "RequiresExamRoom", "RequiresDoctor", "RequiresNurse", "RequiresSpecialist"]
+PLAIN_PREDICATES = {"RequiresDoctor", "RequiresNurse", "RequiresSpecialist", "RequiresExamRoom", "RequiresEmergencyBed"}   # one-line, no proof tree
+CARRIED_PREDICATES = {"CriticalRisk", "RequiresUrgentEvaluation", "Qualified", "CoverAvailable", "RequiresICU"}          # reasoning results the planner reads
 
 
 class Trace:
@@ -50,7 +52,11 @@ class Decision:
     plan: Plan
     valid: bool
     facts: List[Atom] = field(default_factory=list)
-    allocation_signature: tuple = ()
+
+    @property
+    def signature(self) -> tuple:
+        """Comparable summary of the allocation (used to report what a re-plan changed)."""
+        return tuple(sorted((pid, a.bed, a.doctor, a.nurse, a.quality) for pid, a in self.chosen.assignments.items()))
 
 
 def apply_action(env: Environment, act: GroundAction) -> None:
@@ -83,8 +89,8 @@ def apply_action(env: Environment, act: GroundAction) -> None:
 class EmergencyAgent:
     def __init__(self, env: Environment, ml: Optional[RiskML] = None, dl: Optional[RiskDL] = None, trace: Optional[Trace] = None):
         self.env = env
-        self.ml = ml or RiskML()
-        self.dl = dl or RiskDL()
+        self.ml = ml or RiskML.load()
+        self.dl = dl or RiskDL.load()
         self.trace = trace or Trace()
         self.kb = KnowledgeBase(default_rules())
         self.evidence: Dict[str, Dict[str, Any]] = {}
@@ -94,50 +100,69 @@ class EmergencyAgent:
 
     # ------------------------------------------------------------------ learning evidence
     def _refresh_evidence(self) -> None:
-        t = self.trace
         for p in self.env.patients.values():
             ev = self.evidence.get(p.id)
             if ev and ev["version"] == p.vitals_version:
                 continue  # vitals unchanged since the last prediction
-            ml = self.ml.predict(p)
-            dl = self.dl.predict(p)
+            ml, dl = self.ml.predict(p), self.dl.predict(p)
             self.evidence[p.id] = dict(version=p.vitals_version, ml=ml, dl=dl)
-            t.line(f"  {p.id}: ML  -> {ml[0]} (p={ml[1]:.2f})   [current structured state]")
-            t.line(f"  {p.id}: DL  -> " + (f"{dl[0]} (p={dl[1]:.2f})   [GRU over the last {self.dl.MIN_READINGS} readings]" if dl
-                                          else f"not run (only {len(p.readings())} readings, {self.dl.MIN_READINGS} needed)"))
+            self.trace.line(f"  {p.id}: ML  -> {ml[0]} (p={ml[1]:.2f})   [current structured state]")
+            self.trace.line(f"  {p.id}: DL  -> " + (f"{dl[0]} (p={dl[1]:.2f})   [GRU over the last {self.dl.MIN_READINGS} readings]" if dl
+                                                  else f"not run (only {len(p.readings())} readings, {self.dl.MIN_READINGS} needed)"))
 
     def severity(self, pid: str) -> float:
+        """Expected risk level in [0,1] from the class probabilities; the larger of the ML and DL estimates."""
         ev = self.evidence[pid]
-        exp = lambda pr: sum(i * x for i, x in enumerate(pr)) / 3.0
-        return max(exp(ev["ml"][2]), exp(ev["dl"][2]) if ev["dl"] else 0.0)
+        expected = lambda pr: sum(i * x for i, x in enumerate(pr)) / 3.0
+        return max(expected(ev["ml"][2]), expected(ev["dl"][2]) if ev["dl"] else 0.0)
 
     # ------------------------------------------------------------------ knowledge base
-    def rebuild_kb(self) -> List[Atom]:
+    def rebuild_kb(self) -> None:
+        """New KB = perception facts + current ML/DL evidence, then forward chaining to a fixpoint."""
         self.kb = KnowledgeBase(default_rules())
         self.kb.tell_all(self.env.to_facts(), "env")
         for pid, ev in self.evidence.items():
-            if pid not in self.env.patients:
-                continue
-            self.kb.tell(A("ML_Risk", pid, ev["ml"][0], round(ev["ml"][1], 2)), "ML")
-            if ev["dl"]:
-                self.kb.tell(A("DL_Risk", pid, ev["dl"][0], round(ev["dl"][1], 2)), "DL")
+            if pid in self.env.patients:
+                self.kb.tell(A("ML_Risk", pid, ev["ml"][0], round(ev["ml"][1], 2)), "ML")
+                if ev["dl"]:
+                    self.kb.tell(A("DL_Risk", pid, ev["dl"][0], round(ev["dl"][1], 2)), "DL")
         self.kb.saturate()
-        return list(self.kb.derived)
 
-    def ask(self, query: str, trace_proofs: bool = True) -> bool:
-        """Answer a ground query with *resolution refutation* and print the trace (plus the backward-chaining proof)."""
-        q = parse_atom(query)
-        res = resolution_prove(self.kb, q)
+    def _update_kb(self) -> None:
+        """Rebuild the KB and report what is new / retracted compared with the previous cycle."""
+        t, kb = self.trace, self.kb
+        prev_base, prev_derived = set(kb.base), set(kb.derived)
+        self.rebuild_kb()
+        kb = self.kb
+        t.line(f"  KB: {len(kb.base)} base facts (env + ML/DL), {len(kb.rules)} rules, {len(kb.derived)} derived facts")
+        for f, src in kb.base.items():
+            if src in ("ML", "DL") and f not in prev_base:
+                t.line(f"  new fact from {src}: {f}")
+        for f in sorted((f for f in prev_base if f.pred in ("ML_Risk", "DL_Risk") and f not in kb.base), key=str):
+            t.line(f"  retracted (outdated evidence): {f}")
+        for f in sorted((f for f in prev_derived if f.pred in SHOWN_PREDICATES and f not in kb.derived), key=str):
+            t.line(f"  retracted (no longer derivable): {f}")
+        unchanged = 0
+        for pred in SHOWN_PREDICATES:
+            for f in sorted((f for f in kb.derived if f.pred == pred), key=str):
+                if f in prev_derived:
+                    unchanged += 1
+                elif pred in PLAIN_PREDICATES:
+                    t.line(f"  derived: {f}")
+                else:
+                    t.block(kb.explain(f), "  ")
+        if unchanged:
+            t.line(f"  ({unchanged} earlier conclusions are unchanged and not repeated)")
+
+    def ask(self, query: str) -> bool:
+        """Answer a ground query by *resolution refutation* and print the trace."""
+        res = resolution_prove(self.kb, parse_atom(query))
         self.trace.line(res.trace())
-        if trace_proofs and res.entailed:
-            for _, proof in self.kb.prove(q):
-                self.trace.line("  Backward-chaining proof tree:")
-                self.trace.block(proof.lines(), "    ")
-                break
         return res.entailed
 
     # ------------------------------------------------------------------ the deliberation cycle
     def deliberate(self, reason: str) -> Decision:
+        """One full pass: evidence -> KB + reasoning -> requirements -> search -> plan -> validation."""
         t, env = self.trace, self.env
         t.section(f"DELIBERATION — {reason}")
         released = env.release_uncommitted()
@@ -146,36 +171,17 @@ class EmergencyAgent:
         t.line("\n[1] Learning evidence (Block 3)")
         self._refresh_evidence()
         t.line("\n[2] Knowledge Base update and logical reasoning (Block 2)")
-        prev_base, prev_derived = set(self.kb.base), set(self.kb.derived)
-        self.rebuild_kb()
-        t.line(f"  KB: {len(self.kb.base)} base facts (env + ML/DL), {len(self.kb.rules)} rules, {len(self.kb.derived)} derived facts")
-        for f, src in self.kb.base.items():
-            if src in ("ML", "DL") and f not in prev_base:
-                t.line(f"  new fact from {src}: {f}")
-        for f in sorted((f for f in prev_base if f.pred in ("ML_Risk", "DL_Risk") and f not in self.kb.base), key=str):
-            t.line(f"  retracted (outdated evidence): {f}")
-        shown = [f for pred in SHOWN_PREDICATES for f in sorted((f for f in self.kb.derived if f.pred == pred), key=str)]
-        for f in sorted((f for f in prev_derived if f.pred in SHOWN_PREDICATES and f not in self.kb.derived), key=str):
-            t.line(f"  retracted (no longer derivable): {f}")
-        unchanged = 0
-        for f in shown:
-            if f in prev_derived:
-                unchanged += 1
-            elif f.pred in ("RequiresDoctor", "RequiresNurse", "RequiresSpecialist", "RequiresExamRoom", "RequiresEmergencyBed"):
-                t.line(f"  derived: {f}")
-            else:
-                t.block(self.kb.explain(f), "  ")
-        if unchanged:
-            t.line(f"  ({unchanged} earlier conclusions are unchanged and not repeated)")
+        self._update_kb()
+
         pids = [p.id for p in env.revisable_patients()]
         needs = extract_needs(self.kb, env, {pid: self.severity(pid) for pid in pids}, pids)
         t.line("[3] Requirements passed to Search")
         for n in needs:
             t.line(f"  {n.pid}: priority {n.priority} (severity {n.severity:.2f}), bed class {n.bed}, doctor {'yes, qualified=' + str(list(n.qualified)) if n.doctor else 'no'}, "
                    f"nurse {'yes' if n.nurse else 'no'}")
-        free = {k: len(env.free(k)) for k in ("doctor", "nurse", "bed")}
-        t.line(f"  free resources: ICU beds {len(env.free('bed', 'ICU'))}, ER beds {len(env.free('bed', 'ER'))}, exam rooms {len(env.free('bed', 'EXAM'))}, "
-               f"doctors {free['doctor']}, nurses {free['nurse']}")
+        free = lambda kind, sub=None: len(env.free(kind, sub))
+        t.line(f"  free resources: ICU beds {free('bed', 'ICU')}, ER beds {free('bed', 'ER')}, exam rooms {free('bed', 'EXAM')}, "
+               f"doctors {free('doctor')}, nurses {free('nurse')}")
 
         t.line("\n[4] Resource-allocation search (Block 4)")
         problem = AllocationProblem(env, needs)
@@ -189,27 +195,28 @@ class EmergencyAgent:
 
         t.line("\n[5] Planning (Block 5)")
         facts = self.kb.all_facts
-        urgent = {f.args[0] for f in facts if f.pred == "RequiresUrgentEvaluation"}
-        prio = {n.pid: n.priority for n in needs}
-        goal = goal_for(chosen, urgent, set())
-        plan = make_plan(facts, chosen, prio, goal)
-        ok, msgs = validate_plan(list(facts) + list(alloc_facts(chosen)), plan.actions, goal) if plan.found else (False, ["no plan found"])
+        goal = goal_for(chosen, {f.args[0] for f in facts if f.pred == "RequiresUrgentEvaluation"})
+        plan = make_plan(facts, chosen, {n.pid: n.priority for n in needs}, goal)
+        with_alloc = facts + list(alloc_facts(chosen))
+        ok, msgs = validate_plan(with_alloc, plan.actions, goal) if plan.found else (False, ["no plan found"])
         t.line(f"  planner expanded {plan.expanded} states; plan found: {plan.found}; validation: {msgs[0]}")
         t.line(str(plan))
         if plan.actions:
             t.line("  Causal structure:")
-            t.block(causal_links(list(facts) + list(alloc_facts(chosen)), plan.actions))
-        sig = tuple(sorted((pid, a.bed, a.doctor, a.nurse, a.quality) for pid, a in chosen.assignments.items()))
-        prev = self.decision
-        self.decision = Decision(reason, env.version, needs, results, chosen, plan, ok, facts, sig)
+            t.block(causal_links(with_alloc, plan.actions))
+
+        prev, self.decision = self.decision, Decision(reason, env.version, needs, results, chosen, plan, ok, facts)
         if prev is not None:
-            t.line("\n  Comparison with the previous decision: " + ("UNCHANGED" if prev.allocation_signature == sig else "CHANGED"))
-            old = {s[0]: s for s in prev.allocation_signature}
-            fmt = lambda x: "not present" if x is None else (f"{x[4]}: bed {x[1] or '-'}, doctor {x[2] or '-'}, nurse {x[3] or '-'}")
-            for s in sig:
-                if old.get(s[0]) != s:
-                    t.line(f"    {s[0]}: {fmt(old.get(s[0]))}   ->   {fmt(s)}")
+            self._report_changes(prev)
         return self.decision
+
+    def _report_changes(self, prev: Decision) -> None:
+        sig, old = self.decision.signature, {s[0]: s for s in prev.signature}
+        self.trace.line("\n  Comparison with the previous decision: " + ("UNCHANGED" if prev.signature == sig else "CHANGED"))
+        fmt = lambda x: "not present" if x is None else f"{x[4]}: bed {x[1] or '-'}, doctor {x[2] or '-'}, nurse {x[3] or '-'}"
+        for s in sig:
+            if old.get(s[0]) != s:
+                self.trace.line(f"    {s[0]}: {fmt(old.get(s[0]))}   ->   {fmt(s)}")
 
     # ------------------------------------------------------------------ acting in a dynamic world
     def apply_event(self, ev: Dict[str, Any]) -> None:
@@ -228,32 +235,28 @@ class EmergencyAgent:
         env.log.clear()
 
     def run(self, events: Optional[List[Dict[str, Any]]] = None, max_actions: int = 200) -> None:
-        """Deliberate, then execute the plan step by step, reacting to scheduled events."""
+        """Deliberate, then execute the plan one action at a time, reacting to scheduled events.
+
+        An event is ``{"before": "<action pattern>"}`` (fires just before that action) or ``{"after_actions": n}``.
+        """
         events = list(events or [])
         if self.decision is None or self.decision.env_version != self.env.version:
             self.deliberate("initial situation" if self.decision is None else "environment changed")
-        step = 0
-        while step < max_actions:
-            d = self.decision
-            # 1. external events scheduled before the next action
-            nxt = d.plan.actions[0] if d.plan.actions else None
-            fired = [e for e in events if self._due(e, nxt, len(self.executed))]
-            if fired:
-                for e in fired:
+        for _ in range(max_actions):
+            plan = self.decision.plan.actions
+            nxt = plan[0] if plan else None
+            due = [e for e in events if self._due(e, nxt, len(self.executed))]
+            if not due and not plan and events:
+                due = [events[0]]               # nothing left to do: fire the next pending event
+            if due:
+                for e in due:
                     events.remove(e)
                     self.apply_event(e)
-                self._react()
-                continue
-            if not d.plan.actions:
-                if events:
-                    # nothing left to do but events are pending: fire the next unconditional one
-                    e = events.pop(0)
-                    self.apply_event(e)
-                    self._react()
-                    continue
+                self.react()
+            elif plan:
+                self.execute_next()
+            else:
                 break
-            self.execute_next()
-            step += 1
         self.trace.section("FINAL STATE")
         self.trace.line(self.env.summary())
 
@@ -274,27 +277,20 @@ class EmergencyAgent:
         self.trace.line(f"  executed #{len(self.executed)}: {act}")
         return True
 
-    def react(self) -> None:
-        """Public entry point used by interactive front-ends after they changed the environment."""
-        self._react()
-
     def _current_facts(self) -> List[Atom]:
         """Fresh symbolic view = current environment facts + the conclusions of the last reasoning cycle."""
-        base = self.env.to_facts()
-        keep = [f for f in self.kb.all_facts if f.pred in {"CriticalRisk", "RequiresUrgentEvaluation", "Qualified", "CoverAvailable", "RequiresICU"}]
+        keep = [f for f in self.kb.all_facts if f.pred in CARRIED_PREDICATES]
         alloc = list(alloc_facts(self.decision.chosen)) if self.decision else []
-        return base + keep + alloc
+        return self.env.to_facts() + keep + alloc
 
     @staticmethod
     def _due(ev: Dict[str, Any], nxt: Optional[GroundAction], n_done: int) -> bool:
         if "before" in ev:
             return nxt is not None and fnmatch.fnmatch(str(nxt), ev["before"])
-        if "after_actions" in ev:
-            return n_done >= ev["after_actions"]
-        return False
+        return n_done >= ev["after_actions"] if "after_actions" in ev else False
 
-    def _react(self) -> None:
-        """Change detection: is the remaining plan still valid?  Whatever the answer, reconsider the situation."""
+    def react(self) -> None:
+        """Change detection (call after the environment changed): is the remaining plan still valid?  Either way, reconsider everything."""
         t = self.trace
         t.section("CHANGE DETECTION")
         t.line(f"  environment version {self.decision.env_version} -> {self.env.version}: the world changed after the decision was made")

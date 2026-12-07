@@ -54,7 +54,7 @@ def static_score(df: pd.DataFrame) -> np.ndarray:
 def _condition_draw(rng: np.random.Generator, n: int) -> Dict[str, np.ndarray]:
     """Draw vitals from a mixture of patient conditions (stable / unwell / seriously ill)."""
     cond = rng.choice(3, size=n, p=[0.45, 0.33, 0.22])
-    age = np.clip(rng.normal([45, 58, 68][0], 18, n) * (cond == 0) + rng.normal(58, 18, n) * (cond == 1)
+    age = np.clip(rng.normal(45, 18, n) * (cond == 0) + rng.normal(58, 18, n) * (cond == 1)
                   + rng.normal(68, 15, n) * (cond == 2), 18, 98).round()
     hr = rng.normal(np.choose(cond, [78, 98, 118]), np.choose(cond, [10, 14, 18]))
     sbp = rng.normal(np.choose(cond, [122, 112, 96]), np.choose(cond, [12, 16, 18]))
@@ -70,18 +70,19 @@ def _condition_draw(rng: np.random.Generator, n: int) -> Dict[str, np.ndarray]:
                 altered_consciousness=(rng.random(n) < np.choose(cond, [0.0, 0.01, 0.07])).astype(int))
 
 
-def _clip(d: Dict[str, np.ndarray]) -> None:
-    d["hr"] = np.clip(d["hr"], 35, 190).round()
-    d["sbp"] = np.clip(d["sbp"], 55, 230).round()
-    d["spo2"] = np.clip(d["spo2"], 70, 100).round()
-    d["temp"] = np.clip(d["temp"], 34, 41.5).round(1)
-    d["rr"] = np.clip(d["rr"], 6, 40).round()
+# physiological bounds (low, high, decimals) of each vital sign
+BOUNDS = dict(hr=(35, 190, 0), sbp=(55, 230, 0), spo2=(70, 100, 0), rr=(6, 40, 0), temp=(34, 41.5, 1))
+
+
+def _clip(ch: str, x: np.ndarray) -> np.ndarray:
+    lo, hi, dec = BOUNDS[ch]
+    return np.clip(x, lo, hi).round(dec)
 
 
 def make_static_dataset(n: int = 8000, seed: int = 0, label_noise: float = 1.3) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     d = _condition_draw(rng, n)
-    _clip(d)
+    d.update({ch: _clip(ch, d[ch]) for ch in BOUNDS})
     df = pd.DataFrame({k: d[k] for k in STATIC_FEATURES})
     df["risk"] = to_level(static_score(df) + rng.normal(0, label_noise, n))
     return df
@@ -107,16 +108,11 @@ def make_sequence_dataset(n: int = 8000, seed: int = 1, label_noise: float = 1.3
     for ch in SEQ_CHANNELS:
         end = d[ch][:, None]
         chans[ch] = end - (drift[ch] * mag)[:, None] * (T - 1 - t) + rng.normal(0, {"hr": 2.5, "sbp": 2.5, "spo2": 0.5, "rr": 0.7, "temp": 0.06}[ch], (n, T))
-    X = np.stack([chans[c] for c in SEQ_CHANNELS], axis=2)
-    X[:, :, 0] = np.clip(X[:, :, 0], 35, 190).round()
-    X[:, :, 1] = np.clip(X[:, :, 1], 55, 230).round()
-    X[:, :, 2] = np.clip(X[:, :, 2], 70, 100).round()
-    X[:, :, 3] = np.clip(X[:, :, 3], 6, 40).round()
-    X[:, :, 4] = np.clip(X[:, :, 4], 34, 41.5).round(1)
+    X = np.stack([_clip(c, chans[c]) for c in SEQ_CHANNELS], axis=2)
     age = d["age"]
     sym = symptom_score(age, d["chest_pain"], d["shortness_of_breath"], d["abdominal_pain"], d["headache"], d["altered_consciousness"])
-    first = vital_score(age, X[:, 0, 0], X[:, 0, 1], X[:, 0, 2], X[:, 0, 4], X[:, 0, 3])
-    last = vital_score(age, X[:, -1, 0], X[:, -1, 1], X[:, -1, 2], X[:, -1, 4], X[:, -1, 3])
+    score_at = lambda t: vital_score(age, **{c: X[:, t, k] for k, c in enumerate(SEQ_CHANNELS)})
+    first, last = score_at(0), score_at(-1)
     score = last + sym + SEQ_BONUS * np.maximum(0, last - first) + rng.normal(0, label_noise, n)
     return X.astype("float32"), age.astype("float32"), to_level(score)
 

@@ -7,11 +7,7 @@ from hospital_agent.search import AllocationProblem, Need, solve
 
 
 def hospital(icu=1, er=2, exam=1, docs=("Cardiology", "General"), nurses=2):
-    return Environment.from_dict({"resources": {
-        "doctors": [{"id": f"D{i + 1}", "specialty": s} for i, s in enumerate(docs)],
-        "nurses": [{"id": f"N{i + 1}"} for i in range(nurses)],
-        "beds": [{"id": f"ICU{i + 1}", "type": "ICU"} for i in range(icu)] + [{"id": f"ER{i + 1}", "type": "ER"} for i in range(er)]
-        + [{"id": f"EX{i + 1}", "type": "EXAM"} for i in range(exam)]}})
+    return Environment.with_capacity(icu, er, exam, docs, nurses)
 
 
 def need(pid, prio, bed, doctor=True, nurse=False, q=("D1", "D2"), cover=(), sev=0.5, order=0):

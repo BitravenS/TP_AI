@@ -68,9 +68,9 @@ Initial environment:
 
 [4] Resource-allocation search (Block 4)
   strategy     cost  expanded  generated  time(ms)
-  ucs         19.47         3         10      0.06
-  astar       19.47         3         10      0.03
-  fcfs        19.47         3          3      0.04
+  ucs         19.47         3         10      0.02
+  astar       19.47         3         10      0.01
+  fcfs        19.47         3          3      0.01
   Selected allocation (A*):
     P1: bed ICU1 (ICU), doctor D1, nurse N1   [exact]
     P2: bed ER1 (ER), doctor D2, nurse -   [exact]
@@ -142,7 +142,7 @@ Initial environment:
     EX1    bed/EXAM       held by P3
     MON1   equipment/Monitor    available
 
-=== QUERIES (resolution refutation + backward chaining) ===
+=== QUERIES (resolution refutation) ===
 
 ? RequiresICU(P1)
 Resolution refutation: ENTAILED (5 clauses generated)
@@ -153,11 +153,6 @@ Resolution refutation: ENTAILED (5 clauses generated)
   (5) ¬CriticalRisk(P1)   [resolvent {v0/P1}]  from (4),(3)
   (6) ¬DL_Risk(P1,Critical,v0) ∨ ¬GE(v0,0.8)   [resolvent {v0/P1}]  from (5),(2)
   (7) □ (empty clause)   [resolvent {v0/0.95}]  from (6),(1)
-  Backward-chaining proof tree:
-    RequiresICU(P1)   [R14_critical_icu]
-      CriticalRisk(P1)   [R5_dl_critical]
-        DL_Risk(P1,Critical,0.95)   [fact:DL]
-        GE(0.95,0.8)   [builtin]
 
 ? RequiresICU(P2)
 Resolution refutation: NOT ENTAILED (30 clauses generated)
@@ -174,8 +169,3 @@ Resolution refutation: ENTAILED (18 clauses generated)
   (7) ¬HasSymptom(P1,ChestPain) ∨ ¬LowBloodPressure(P1)   [resolvent {v0/P1}]  from (6),(3)
   (8) ¬LowBloodPressure(P1)   [resolvent {}]  from (7),(2)
   (9) □ (empty clause)   [resolvent {}]  from (8),(1)
-  Backward-chaining proof tree:
-    RequiresUrgentEvaluation(P1)   [R4_high_urgent]
-      HighRisk(P1)   [R1_chestpain_lowbp]
-        HasSymptom(P1,ChestPain)   [fact:env]
-        LowBloodPressure(P1)   [fact:env]

@@ -2,12 +2,11 @@
 
 The ``Environment`` holds entities (patients, doctors, nurses, beds, rooms, equipment), their
 properties, relations (assignments) and dynamic state.  ``to_facts`` converts the current state into
-the symbolic facts of the Knowledge Base; ``from_dict``/``to_dict`` is the structured (JSON) input
+the symbolic facts of the Knowledge Base; ``from_dict`` is the structured (JSON) input
 interface; mutators (``add_patient``, ``set_operational`` …) implement the dynamic changes.
 """
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -26,6 +25,14 @@ SYMPTOM_SPECIALTY = {
     "Stroke": "Neurology",
     "Seizure": "Neurology",
 }
+HIGH_SBP = 160
+BP_DEFAULT_SBP = {"Low": 88.0, "Normal": 120.0, "High": 170.0}   # representative value when only a category is given
+
+
+def bp_category(sbp: float) -> str:
+    return "Low" if sbp < LOW_SBP else ("High" if sbp >= HIGH_SBP else "Normal")
+
+
 KNOWN_SYMPTOMS = ["ChestPain", "ShortnessOfBreath", "AbdominalPain", "Fever", "Headache", "AlteredConsciousness",
                   "Palpitations", "Dizziness", "Vomiting", "Trauma", "Stroke", "Seizure"]
 
@@ -57,18 +64,13 @@ class Patient:
         if self.sbp is None and self.bp is None:
             raise ValueError(f"{self.id}: give either sbp or bp")
         if self.bp is None:
-            self.bp = "Low" if self.sbp < LOW_SBP else ("High" if self.sbp >= 160 else "Normal")
+            self.bp = bp_category(self.sbp)
         if self.sbp is None:  # representative value for the category (used only by the ML features)
-            self.sbp = {"Low": 88.0, "Normal": 120.0, "High": 170.0}[self.bp]
+            self.sbp = BP_DEFAULT_SBP[self.bp]
 
     @property
     def waiting(self) -> bool:
         return not self.in_bed
-
-    @property
-    def committed(self) -> bool:
-        """Patient already moved into a bed: its allocation is no longer revisable."""
-        return self.in_bed
 
     def vitals(self) -> Dict[str, float]:
         return dict(hr=self.hr, sbp=self.sbp, spo2=self.spo2, rr=self.rr, temp=self.temp)
@@ -127,20 +129,14 @@ class Environment:
         env.log.clear()
         return env
 
-    def to_dict(self) -> Dict[str, Any]:
-        r = self.resources.values()
-        return {
-            "resources": {
-                "doctors": [{"id": x.id, "specialty": x.subtype} for x in r if x.kind == "doctor"],
-                "nurses": [{"id": x.id} for x in r if x.kind == "nurse"],
-                "beds": [{"id": x.id, "type": x.subtype} for x in r if x.kind == "bed"],
-                "equipment": [{"id": x.id, "type": x.subtype, "location": x.location} for x in r if x.kind == "equipment"],
-            },
-            "patients": [
-                {k: v for k, v in p.__dict__.items() if k in ("id", "age", "hr", "sbp", "bp", "spo2", "temp", "rr", "symptoms", "history")}
-                for p in self.patients.values()
-            ],
-        }
+    @classmethod
+    def with_capacity(cls, icu: int = 1, er: int = 2, exam: int = 1, doctors=("Cardiology", "General"), nurses: int = 2) -> "Environment":
+        """Empty hospital with the given number of ICU beds / ER beds / exam rooms / nurses and one doctor per listed specialty."""
+        return cls.from_dict({"resources": {
+            "doctors": [{"id": f"D{i + 1}", "specialty": s} for i, s in enumerate(doctors)],
+            "nurses": [{"id": f"N{i + 1}"} for i in range(nurses)],
+            "beds": [{"id": f"{pre}{i + 1}", "type": t} for pre, t, k in (("ICU", "ICU", icu), ("ER", "ER", er), ("EX", "EXAM", exam)) for i in range(k)],
+        }})
 
     def add_resource(self, r: Resource) -> None:
         self.resources[r.id] = r
@@ -168,7 +164,7 @@ class Environment:
             else:
                 raise ValueError(f"unknown vital {k}")
         if "sbp" in vitals and "bp" not in vitals:
-            p.bp = "Low" if p.sbp < LOW_SBP else ("High" if p.sbp >= 160 else "Normal")
+            p.bp = bp_category(p.sbp)
         p.vitals_version += 1
         self.version += 1
         self.log.append(f"vitals of {pid} updated: {vitals}")
@@ -210,9 +206,6 @@ class Environment:
     def has_monitor(self, bed_id: str) -> bool:
         return any(r.kind == "equipment" and r.subtype == "Monitor" and r.location == bed_id and r.operational
                    for r in self.resources.values())
-
-    def copy(self) -> "Environment":
-        return copy.deepcopy(self)
 
     # ------------------------------------------------------------------ symbolic view
     def to_facts(self) -> List[Atom]:

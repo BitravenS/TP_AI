@@ -11,7 +11,7 @@
         ▲                  ▲  (patients, staff, beds, equipment)     │
         │                  │ act: apply_action                       ▼
  events (new patient,      │                          ┌───── Knowledge Base (Block 2) ◄── ML_Risk(P,level,p)   (Block 3a, RandomForest)
- resource down/up,         │                          │   Horn rules, forward/backward   ◄── DL_Risk(P,level,p)   (Block 3b, GRU)
+ resource down/up,         │                          │   Horn rules, forward        ◄── DL_Risk(P,level,p)   (Block 3b, GRU)
  new vitals)               │                          ▼   chaining, resolution
         └──────────────────┤                   derived requirements (RequiresICU, Priority, Qualified …)
                            │                          ▼
@@ -50,7 +50,7 @@ Search *chooses* a resource configuration, Planning *orders* the actions that re
 * **Unification** (`unify`, `unify_atoms`): most general unifier with substitution walking; `RequiresSpecialist(x,Cardiology)` ∪
   `RequiresSpecialist(P1,Cardiology)` gives `{x/P1}`; `R(x,x)` vs `R(A,B)` fails (`outputs/block2_reasoning_demo.txt`).
 * **Deduction**: *forward chaining* to fixpoint (`saturate`) records for every derived fact the rule and premises, so
-  `explain()` prints an inference tree; *backward chaining* (SLD with standardising-apart) returns bindings and a proof tree.
+  `explain()` prints an inference tree (the proof of every derived fact).
   The derived set is recomputed from the base facts on every cycle, which gives automatic retraction (truth maintenance): when new vitals
   replace old ML/DL evidence, conclusions that no longer hold disappear (`retracted (no longer derivable): …` in the traces).
 * **Resolution** (`resolution_prove`): the KB is converted to clauses (rule `A∧B→C` ⇒ `¬A∨¬B∨C`), the query is negated, and the
@@ -154,12 +154,12 @@ coarsely, single seed, no uncertainty quantification beyond softmax/forest proba
 
 | patients | UCS expanded | A* expanded | UCS time (ms) | A* time (ms) | optimal cost (UCS=A*) | FCFS cost | FCFS excess |
 |---|---|---|---|---|---|---|---|
-| 3 | 4.1 | 3.7 | 0.03 | 0.03 | 72.6 | 79.6 | +9.5% |
-| 4 | 7.0 | 6.6 | 0.04 | 0.04 | 113.0 | 167.0 | +47.8% |
-| 5 | 9.5 | 8.8 | 0.05 | 0.04 | 187.7 | 270.8 | +44.2% |
-| 6 | 12.6 | 11.6 | 0.06 | 0.06 | 251.7 | 357.3 | +42.0% |
-| 7 | 19.3 | 18.1 | 0.09 | 0.09 | 339.8 | 433.4 | +27.5% |
-| 8 | 27.9 | 26.7 | 0.13 | 0.13 | 428.0 | 549.0 | +28.3% |
+| 3 | 4.1 | 3.7 | 0.01 | 0.01 | 72.6 | 79.6 | +9.5% |
+| 4 | 7.0 | 6.6 | 0.01 | 0.01 | 113.0 | 167.0 | +47.8% |
+| 5 | 9.5 | 8.8 | 0.01 | 0.01 | 187.7 | 270.8 | +44.2% |
+| 6 | 12.6 | 11.6 | 0.02 | 0.02 | 251.7 | 357.3 | +42.0% |
+| 7 | 19.3 | 18.1 | 0.03 | 0.02 | 339.8 | 433.4 | +27.5% |
+| 8 | 27.9 | 26.7 | 0.04 | 0.04 | 428.0 | 549.0 | +28.3% |
 
   UCS and A\* always return the same optimal cost; A\* expands slightly fewer nodes. The gain is small because duplicate-state pruning and
   symmetry breaking already make the problem easy; it would grow with more patients and more conflict. The FCFS baseline (arrival order, no
@@ -184,7 +184,7 @@ coarsely, single seed, no uncertainty quantification beyond softmax/forest proba
 ## 6. Block 6 — The integrated, adaptive agent (`agent.py`)
 Cycle in `EmergencyAgent.deliberate`: rollback of uncommitted reservations → refresh ML/DL evidence (only for patients whose vitals changed) → rebuild
 KB → forward chaining and explanations → extract `Need`s → search (UCS, A\*, FCFS shown, A\* used) → plan → validate. `run` then executes the plan
-one action at a time; scheduled events change the environment; `_react` detects the change (environment version differs; remaining plan checked
+one action at a time; scheduled events change the environment; `react` detects the change (environment version differs; remaining plan checked
 for validity), then the agent reconsiders everything. A patient who is already **in a bed is committed** (not preempted); patients with only a
 reservation are re-decided, with evaluations already performed kept.
 
@@ -202,7 +202,7 @@ Observations: (i) the decision is never taken by one component — in the minima
 (ii) when the hospital is overloaded the agent degrades gracefully and *says* what was downgraded/deferred; (iii) the same code path handles all events.
 
 ## 7. Verification
-`python -m pytest -q tests` → 24 tests: unification cases; deduction/arithmetic gating/retraction; resolution = forward chaining; UCS and A\* optimal vs brute force;
+`python -m pytest -q tests` → 24 tests: unification cases; deduction/arithmetic gating/retraction/variable queries; resolution = forward chaining; UCS and A\* optimal vs brute force;
 no resource used twice; plan ordering and validator; ML/DL behaviour (including the trend-vs-snapshot test); the five scenarios end to end (re-plan counts, invalid-plan
 detection, no precondition failure at execution, no double booking at the end).
 
@@ -214,6 +214,30 @@ detection, no precondition failure at execution, no double booking at the end).
 * The DL model is not better than a tabular baseline on this data; fixed 5-step window; one training seed.
 * No GUI; the REPL/JSON interface covers the "structured interface" requirement.
 
-## 9. Mapping to the handout
+## 9. Audit against the handout and simplification
+The project was audited block by block against the handout (`GL4_Integrated_AI_Agent_Emergency_Management_Project.pdf`) and then simplified without changing any decision.
+
+| Handout requirement | Where | Status |
+|---|---|---|
+| B1 entities/state/objectives, structured interface, state updates | `environment.py`, `cli.py`, `scenarios/` | met (JSON + CLI + REPL; add patient, break resource, new vitals) |
+| B2 rules, deduction, unification, resolution with trace, ML/DL facts feed the rules | `logic.py`, `rules.py` | met |
+| B3 dataset, preprocessing, ≥1 ML model, metrics, limitations; DL on sequences; ML vs DL roles | `data_gen.py`, `ml_model.py`, `dl_model.py` | met (5 ML models, GRU, baselines) |
+| B4 state-space formulation, ≥2 strategies (UCS, A\*), heuristic, comparison | `search.py`, `scripts/benchmark_search.py` | met; goal test is relaxed on purpose (unmet needs are costed, not forbidden) so an overloaded hospital still gets a best compromise |
+| B5 preconditions/effects, ordered valid plan, Search ≠ Planning | `planner.py` | met (independent validator) |
+| B6 integrated loop, ≥1 complete and ≥1 dynamic scenario, replanning | `agent.py` | met (1 complete + 4 dynamic) |
+| Not a medical tool | README, REPORT, CLI banner | met (simulation banner printed by every command) |
+
+Simplifications made. I checked that behaviour did not change: same allocations, costs and plans in all five scenarios, same benchmark costs, same dataset hashes, same GRU result on retraining, 24 tests passing.
+* Removed the backward-chaining (SLD) prover. Forward chaining already covers deduction and resolution covers formal inference with a trace, and the handout doesn't ask for a third engine.
+* Flattened the resolution loop. Nested loops with chained `break`s became one generator of resolvents plus a short main loop, and two copies of the renaming code became one.
+* Search: each option now carries its resource requirements, so `applicable` is a plain capacity check. The generalist-cover flag is stored instead of re-derived, and the A* loop keeps a linked path instead of parent tuples.
+* Agent: `deliberate` is split into evidence, `_update_kb`, search, plan and `_report_changes`. `react` and `_react` are merged, and `run` has one event branch instead of two.
+* ML/DL: `train()` no longer writes files and returns `(model, report)`; the scripts do the saving. `RiskML.load()` and `RiskDL.load()` replace the optional-bundle constructors. The per-model metric files were duplicates of `outputs/model_evaluation.json` and are deleted.
+* Data generation: the clipping rules are written once (`BOUNDS`) and the random stream is unchanged.
+* Dead code removed: `to_dict`, `copy`, `committed`, `subst_term`, unused parameters and imports, and the `runpy` train command. The benchmark no longer imports from the test suite, and `Environment.with_capacity` replaces three hand-written hospitals.
+* Reproducibility fix: the planner iterated a `frozenset`, so its "states expanded" count changed with `PYTHONHASHSEED`. Facts are now ordered. The plans themselves were never affected.
+* Package size went from 2,142 to 1,992 lines. Retraining on a different scikit-learn build gave a random-forest test accuracy of 0.835 instead of the committed model's 0.837 (the GRU was identical). The reported figures are those of the committed model files.
+
+## 10. Mapping to the handout
 Block 1 §1 · Block 2 §2 (+ `outputs/block2_reasoning_demo.txt`) · Block 3 §3 (+ figures) · Block 4 §4 · Block 5 §5 · Block 6 §6 · complete scenario: `end_to_end` ·
 dynamic scenarios: four, each with invalidation/adaptation · ML vs DL roles explained in §3.3 · evaluation metrics, limitations: §3 and §8.

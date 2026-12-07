@@ -12,6 +12,8 @@ from pathlib import Path
 from .agent import EmergencyAgent, Trace
 from .environment import Environment
 
+DISCLAIMER = "SIMULATION — educational decision-support prototype on synthetic data; not a medical diagnosis or treatment advice."
+
 SCEN_DIR = Path(__file__).resolve().parent.parent / "scenarios"
 
 
@@ -26,6 +28,7 @@ def load(path: str):
 def cmd_run(a) -> None:
     spec, env = load(a.scenario)
     agent = EmergencyAgent(env, trace=Trace(echo=True))
+    print(DISCLAIMER)
     print(f"Scenario: {spec.get('name')} — {spec.get('description', '')}\n\nInitial environment:\n{env.summary()}")
     agent.run(spec.get("events", []))
 
@@ -36,25 +39,18 @@ def cmd_query(a) -> None:
     agent.deliberate("query")
     agent.trace.lines.clear()
     agent.trace.echo = True
+    print(DISCLAIMER)
     agent.ask(a.query)
 
 
 def parse_kv(tokens):
-    out = {}
-    for t in tokens:
-        k, v = t.split("=", 1)
-        out[k] = v
-    return out
+    return dict(t.split("=", 1) for t in tokens)
 
 
 def cmd_repl(a) -> None:
-    env = Environment.from_dict({"resources": {"doctors": [{"id": "D1", "specialty": "Cardiology"}, {"id": "D2", "specialty": "General"}],
-                                               "nurses": [{"id": "N1"}, {"id": "N2"}],
-                                               "beds": [{"id": "ICU1", "type": "ICU"}, {"id": "ER1", "type": "ER"}, {"id": "ER2", "type": "ER"}, {"id": "EX1", "type": "EXAM"}],
-                                               "equipment": [{"id": "MON1", "location": "ICU1"}]}, "patients": []})
-    if a.scenario:
-        _, env = load(a.scenario)
+    _, env = load(a.scenario or "empty_hospital")
     agent = EmergencyAgent(env, trace=Trace(echo=True))
+    print(DISCLAIMER)
     print("Commands: patient ID age=.. hr=.. sbp=.. spo2=.. temp=.. [rr=..] [symptoms=A,B] | vitals ID k=v.. | down RID | up RID |\n"
           "          think | step [n] | run | ask Pred(args) | state | quit")
     for line in iter(lambda: input("agent> ") if sys.stdin.isatty() else sys.stdin.readline(), None):
@@ -76,7 +72,10 @@ def cmd_repl(a) -> None:
                 else:
                     spec["bp"] = kv.get("bp", "Normal")
                 env.add_patient(spec)
-                agent.react() if agent.decision else agent.deliberate("new patient")
+                if agent.decision:
+                    agent.react()
+                else:
+                    agent.deliberate("new patient")
             elif c == "vitals":
                 env.update_vitals(rest[0], **{k: (v if k == "bp" else float(v)) for k, v in parse_kv(rest[1:]).items()})
                 agent.react()
@@ -100,11 +99,6 @@ def cmd_repl(a) -> None:
             print(f"error: {e}")
 
 
-def cmd_train(a) -> None:
-    import runpy
-    runpy.run_path(str(Path(__file__).resolve().parent.parent / "scripts" / "train_models.py"), run_name="__main__")
-
-
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="hospital_agent", description="Integrated AI agent for emergency management (educational simulation)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -118,8 +112,6 @@ def main(argv=None) -> None:
     s = sub.add_parser("repl", help="interactive shell")
     s.add_argument("scenario", nargs="?")
     s.set_defaults(fn=cmd_repl)
-    t = sub.add_parser("train", help="re-train and evaluate the ML and DL models")
-    t.set_defaults(fn=cmd_train)
     a = ap.parse_args(argv)
     a.fn(a)
 

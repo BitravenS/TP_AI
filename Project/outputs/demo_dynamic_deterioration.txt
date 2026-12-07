@@ -81,8 +81,8 @@ Initial environment:
 
 [4] Resource-allocation search (Block 4)
   strategy     cost  expanded  generated  time(ms)
-  ucs         23.22         3         10      0.03
-  astar       23.22         3         10      0.02
+  ucs         23.22         3         10      0.01
+  astar       23.22         3         10      0.01
   fcfs        23.22         3          3      0.01
   Selected allocation (A*):
     P1: bed ICU1 (ICU), doctor D1, nurse N1   [exact]
@@ -167,9 +167,9 @@ Rollback: reservations of not-yet-transferred patients ['P1'] are cancelled (the
 
 [4] Resource-allocation search (Block 4)
   strategy     cost  expanded  generated  time(ms)
-  ucs        175.78         5         13      0.04
-  astar      175.78         4         11      0.02
-  fcfs       176.87         3          3      0.02
+  ucs        175.78         5         13      0.02
+  astar      175.78         4         11      0.01
+  fcfs       176.87         3          3      0.01
   Selected allocation (A*):
     P2: bed ICU1 (ICU), doctor D2, nurse N1   [exact]
     P1: bed ER1 (ER), doctor D1, nurse N2   [downgrade]
